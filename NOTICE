@@ -9,6 +9,12 @@ libmysofa (third_party/libmysofa, git submodule)
 QR Code generator library (third_party/qrcodegen, git submodule)
   https://github.com/nayuki/QR-Code-generator  -  Copyright (c) Project Nayuki, MIT licence.
 
+Mbed TLS (fetched at build time on Windows/Linux)
+  https://github.com/Mbed-TLS/mbedtls  -  Apache License 2.0.
+
+zlib (fetched at build time on Windows)
+  https://zlib.net  -  zlib licence.
+
 QuickJS (bundled inside JUCE's juce_javascript module)
   MIT licence.
 

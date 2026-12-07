@@ -15,7 +15,7 @@ jobs:
         with:
           submodules: recursive
       - name: Configure
-        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+        run: cmake -B build -A x64
       - name: Build VST3
         run: cmake --build build --config Release --target ARSSpatial_VST3 --parallel
       - name: Package
@@ -70,6 +70,6 @@ jobs:
           - Windows: unzip and copy "ARS Spatial.vst3" into C:\Program Files\Common Files\VST3
           - macOS: copy into ~/Library/Audio/Plug-Ins/VST3 (or Components for AU). If macOS blocks it, run
             xattr -dr com.apple.quarantine "<path to the plugin>"
-          - The phone head-tracker page is macOS-only for now; OSC /ypr on UDP 9000 works everywhere.
+          - Phone head tracking: scan the QR code on the Room's map (same Wi-Fi), accept the certificate warning once.
           NOTES
           gh release create "${GITHUB_REF_NAME}" dist/*.zip --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --notes-file notes.md

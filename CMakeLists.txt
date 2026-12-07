@@ -15,11 +15,32 @@ add_subdirectory(third_party/JUCE)
 # zlib for libmysofa on Windows (macOS/Linux use the system zlib)
 if(WIN32)
   include(FetchContent)
+  set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
   FetchContent_Declare(zlib GIT_REPOSITORY https://github.com/madler/zlib.git GIT_TAG v1.3.1)
   set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
   FetchContent_MakeAvailable(zlib)
   set(ZLIB_INCLUDE_DIRS ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
   set(ZLIB_LIBRARIES zlibstatic)
+endif()
+
+# Phone head-tracker server: native Network.framework on macOS, portable Mbed TLS elsewhere
+if(APPLE)
+  option(ARS_PHONE_MBEDTLS "Use the portable (Mbed TLS) phone server" OFF)
+else()
+  option(ARS_PHONE_MBEDTLS "Use the portable (Mbed TLS) phone server" ON)
+endif()
+if(ARS_PHONE_MBEDTLS)
+  include(FetchContent)
+  set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)   # honour CMAKE_MSVC_RUNTIME_LIBRARY in the subproject
+  FetchContent_Declare(mbedtls
+    URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.4/mbedtls-3.6.4.tar.bz2
+    URL_HASH SHA256=ec35b18a6c593cf98c3e30db8b98ff93e8940a8c4e690e66b41dfc011d678110)
+  set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+  set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+  set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+  set(USE_SHARED_MBEDTLS_LIBRARY OFF CACHE BOOL "" FORCE)
+  set(USE_STATIC_MBEDTLS_LIBRARY ON CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(mbedtls)
 endif()
 
 # libmysofa (SOFA HRTF reader, also used by SPARTA) - static, no tests
@@ -78,13 +99,13 @@ target_compile_definitions(ARSSpatial PUBLIC
     JUCE_VST3_CAN_REPLACE_VST2=0)
 
 target_include_directories(ARSSpatial PRIVATE ${MYSOFA_INCLUDES} third_party/qrcodegen/cpp)
-if(APPLE)
+if(ARS_PHONE_MBEDTLS)
+  set(ARS_PHONE_SERVER Source/PhoneServer_mbedtls.cpp)
+  set(ARS_PLATFORM_LIBS mbedtls mbedx509 mbedcrypto)
+else()
   set(ARS_PHONE_SERVER Source/PhoneServer.mm)
   set_source_files_properties(Source/PhoneServer.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
   set(ARS_PLATFORM_LIBS "-framework Network" "-framework Security" "-framework Foundation")
-else()
-  set(ARS_PHONE_SERVER Source/PhoneServer_stub.cpp)   # phone server: macOS only for now
-  set(ARS_PLATFORM_LIBS "")
 endif()
 target_sources(ARSSpatial PRIVATE ${ARS_PHONE_SERVER})
 target_link_libraries(ARSSpatial PRIVATE ${ARS_PLATFORM_LIBS})

@@ -70,8 +70,10 @@ Open it on a phone: it uses the phone's orientation sensors as a head tracker (o
 shows the venue rotating around your head, and has a pad to walk around the room. Phone browsers only allow
 motion sensors on secure pages, so the plugin generates a self-signed certificate on first use (accept the
 warning once). OSC `/ypr` (degrees) on UDP 9000 is also accepted, e.g. from other head trackers.
+On macOS the server uses Network.framework; on Windows/Linux it uses Mbed TLS (fetched at configure time),
+which also generates the certificate.
 
-## Build (macOS)
+## Build (macOS / Windows)
 
 ```sh
 git clone --recursive https://github.com/ptigas/chorochronos.git
@@ -81,7 +83,8 @@ cmake --build build -j
 ./install.sh          # quit your DAW first: replacing a loaded plugin binary breaks it
 ```
 
-Requires Xcode command line tools and CMake. The phone server uses macOS Network.framework.
+Requires CMake and Xcode command line tools (macOS) or Visual Studio (Windows). Windows builds also
+fetch zlib and Mbed TLS during configuration.
 `build/ARSRenderTest_artefacts/Release/ARSRenderTest` is an offline render harness used for testing.
 
 ## Layout file

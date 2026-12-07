@@ -11,6 +11,23 @@ static void setP (ARSProcessor& p, const char* id, float v)
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
+    if (auto* secs = std::getenv ("ARS_PHONE_TEST"))   // run only the phone server for N seconds
+    {
+        PhoneServer server;
+        std::atomic<int> ypr { 0 }, moves { 0 };
+        PhoneServer::Callbacks cb;
+        cb.onYpr = [&] (float, float, float) { ++ypr; };
+        cb.onMove = [&] (float, float, float) { ++moves; };
+        cb.state = [] { return juce::String ("{\"ok\":true}"); };
+        cb.page = [] { return juce::String ("<html>ARS test page</html>"); };
+        juce::String err;
+        if (! server.start (8455, cb, err)) { std::printf ("start failed: %s\n", err.toRawUTF8()); return 1; }
+        std::printf ("listening %s\n", server.url().toRawUTF8()); std::fflush (stdout);
+        juce::Thread::sleep ((int) (atof (secs) * 1000));
+        server.stop();
+        std::printf ("stopped; ypr=%d moves=%d\n", ypr.load(), moves.load());
+        return 0;
+    }
     const double fs = std::getenv ("ARS_FS") ? atof (std::getenv ("ARS_FS")) : 48000.0;
     const int B = std::getenv ("ARS_BLOCK") ? atoi (std::getenv ("ARS_BLOCK")) : 512;
     ARSProcessor src, room;
