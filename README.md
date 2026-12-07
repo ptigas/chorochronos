@@ -7,6 +7,8 @@ setup) inside your DAW, and for **hearing that array on headphones** from any se
 
 Built for an acousmatic piece for a 16-loudspeaker room; the speaker layout is a JSON file, so any array works.
 
+![Room view](docs/room.png)
+
 ![roles](https://img.shields.io/badge/roles-Source%20%2F%20Room-3c78d8) ![formats](https://img.shields.io/badge/formats-AU%20%7C%20VST3-555)
 
 ## How it works

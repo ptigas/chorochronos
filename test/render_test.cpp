@@ -1,6 +1,7 @@
 // Offline harness: one Source + one Room instance, pink noise, writes binaural WAVs for analysis.
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "../Source/PluginProcessor.h"
+#include "../Source/PluginEditor.h"
 
 static void setP (ARSProcessor& p, const char* id, float v)
 {
@@ -11,6 +12,60 @@ static void setP (ARSProcessor& p, const char* id, float v)
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
+    if (auto* snapDir = std::getenv ("ARS_SNAPSHOT"))   // render the real editor windows to PNG
+    {
+        const double fs = 48000; const int B = 512;
+        ARSProcessor room;
+        setP (room, "role", 1.0f);
+        room.syncRole();
+        const char* names[] = { "Bongo 1 martillo", "Bongo 2 hembra", "Bongo 3 slaps", "Bongo 4 downbeat", "Bongo 5 call", "Bongo 6 answer", "Bongo 7 rolls", "Bongo 8 ghosts" };
+        const float pos[][2] = { { 2.3f, 1.2f }, { 5.5f, 2.8f }, { -5.5f, 2.8f }, { -5.5f, -4.7f }, { 5.5f, -4.7f }, { -6.4f, 0.0f }, { 6.4f, 0.0f }, { 0.0f, -4.2f } };
+        const float lvl[] = { 0.4f, 0.25f, 0.3f, 0.0f, 0.15f, 0.0f, 0.1f, 0.05f };
+        std::vector<std::unique_ptr<ARSProcessor>> srcs;
+        for (int i = 0; i < 8; ++i)
+        {
+            auto p = std::make_unique<ARSProcessor>();
+            p->syncRole();
+            juce::AudioProcessor::TrackProperties tp; tp.name = juce::String (names[i]);
+            p->updateTrackProperties (tp);
+            setP (*p, "x", pos[i][0]); setP (*p, "y", pos[i][1]); setP (*p, "rolloff", 12.0f);
+            p->prepareToPlay (fs, B);
+            p->tickForTesting();
+            srcs.push_back (std::move (p));
+        }
+        setP (room, "ly", 0.8f); setP (room, "yaw", -20.0f); setP (room, "dlaw", 12.0f);
+        room.prepareToPlay (fs, B);
+        room.tickForTesting();
+        room.waitForModel (60000);
+        juce::Random rnd (2);
+        juce::AudioBuffer<float> sb (2, B), rb (2, B);
+        juce::MidiBuffer midi;
+        for (int blk = 0; blk < 40; ++blk)
+        {
+            for (int i = 0; i < 8; ++i)
+            {
+                for (int t = 0; t < B; ++t) { const float v = (rnd.nextFloat() * 2 - 1) * lvl[i]; sb.setSample (0, t, v); sb.setSample (1, t, v); }
+                srcs[(size_t) i]->processBlock (sb, midi);
+            }
+            rb.clear();
+            room.processBlock (rb, midi);
+        }
+        room.tickForTesting();
+        auto snap = [&] (ARSProcessor& p, const juce::String& file)
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+            if (auto* e = dynamic_cast<ARSEditor*> (ed.get())) { e->refreshForTesting(); e->refreshForTesting(); }
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+            juce::File f (juce::String (snapDir) + "/" + file);
+            f.deleteFile();
+            juce::FileOutputStream os (f);
+            juce::PNGImageFormat().writeImageToStream (img, os);
+            std::printf ("wrote %s (%dx%d)\n", f.getFullPathName().toRawUTF8(), img.getWidth(), img.getHeight());
+        };
+        snap (room, "room.png");
+        snap (*srcs[0], "source.png");
+        return 0;
+    }
     if (auto* secs = std::getenv ("ARS_PHONE_TEST"))   // run only the phone server for N seconds
     {
         PhoneServer server;

@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
+#include "Theme.h"
 
 class MapView : public juce::Component
 {
@@ -28,10 +29,19 @@ private:
     float sc = 40, ox = 0, oy = 0;
     enum Drag { none, source, listener, rotate } drag = none;
     int dragSlot = -1;
-    juce::String qrFor;
-    std::vector<bool> qrBits;
-    int qrSize = 0;
-    void drawQr (juce::Graphics&, const juce::String& url);
+};
+
+// QR code for the phone page (cached per URL)
+class QrView : public juce::Component
+{
+public:
+    void setUrl (const juce::String& u);
+    void paint (juce::Graphics&) override;
+
+private:
+    juce::String url;
+    std::vector<bool> bits;
+    int n = 0;
 };
 
 // code editor that runs the script on Cmd/Ctrl+Enter
@@ -58,14 +68,18 @@ public:
     ~ARSEditor() override;
     void paint (juce::Graphics&) override;
     void resized() override;
+    void refreshForTesting() { timerCallback(); }
 
 private:
     void timerCallback() override;
     void updateVisibility();
-    juce::Slider& addSlider (const juce::String& id, const juce::String& label);
+    void addSlider (const juce::String& id, const juce::String& label);
+    void runScript();
 
+    theme::Look look;
     ARSProcessor& proc;
     MapView map;
+    QrView qr;
     juce::ComboBox roleBox, modeBox, seatBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> roleAtt, modeAtt;
     struct LabeledSlider
@@ -76,20 +90,29 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att;
     };
     std::vector<LabeledSlider> sliders;
-    juce::TextButton recBtn { "Record 16-ch" }, layoutBtn { "Load layout..." }, hrtfBtn { "Load SOFA / HRTF..." }, revealBtn { "Show renders" },
-        hpEqBtn { "Headphone EQ..." }, recentreBtn { "Recentre tracker" };
-    juce::ToggleButton dfeTgl { "Diffuse-field EQ" }, hpEqTgl { "Headphone EQ on" }, trackTgl { "Head tracking (OSC 9000)" };
+    juce::Label seatLabel { {}, "SEAT" };
+    juce::TextButton recBtn { "Rec 16ch" }, revealBtn { "Renders" }, layoutBtn { "Layout" }, hrtfBtn { "SOFA / HRTF" },
+        hpEqBtn { "HP EQ" }, recentreBtn { "Recentre" };
+    juce::ToggleButton dfeTgl { "Diffuse-field EQ" }, hpEqTgl { "HP EQ on" }, trackTgl { "Head tracking" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> dfeAtt, hpEqAtt, trackAtt;
     juce::Label info;
+
     // live coding (Source role)
     juce::CodeDocument scriptDoc;
     juce::CPlusPlusCodeTokeniser tokeniser;
     std::unique_ptr<ScriptEditor> scriptEditor;
-    juce::TextButton runBtn { juce::String::fromUTF8 ("Run  \xe2\x8c\x98\xe2\x86\xb5") }, exampleBtn { "Reset to example" };
+    juce::TextButton runBtn { juce::String::fromUTF8 ("Run \xe2\x8c\x98\xe2\x86\xb5") }, exampleBtn { "Example" };
     juce::ToggleButton scriptTgl { "Script drives motion" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> scriptAtt;
     juce::Label scriptStatus;
-    void runScript();
+
     std::unique_ptr<juce::FileChooser> chooser;
     int lastRole = -1;
+
+    // painted chrome, laid out in resized()
+    struct Section { juce::String title; juce::Rectangle<int> r; };
+    std::vector<Section> sections;
+    juce::Rectangle<int> phoneText, codeFrame;
+    int panelX = 0;
+    juce::String phoneUrl, phoneState;
 };
