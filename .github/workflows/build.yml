@@ -64,4 +64,12 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" dist/*.zip --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --notes "Unsigned builds. Windows: unzip into C:\\Program Files\\Common Files\\VST3. macOS: copy into ~/Library/Audio/Plug-Ins (VST3 / Components); if macOS blocks it, run: xattr -dr com.apple.quarantine <plugin>."
+        run: |
+          cat > notes.md <<'NOTES'
+          Unsigned builds.
+          - Windows: unzip and copy "ARS Spatial.vst3" into C:\Program Files\Common Files\VST3
+          - macOS: copy into ~/Library/Audio/Plug-Ins/VST3 (or Components for AU). If macOS blocks it, run
+            xattr -dr com.apple.quarantine "<path to the plugin>"
+          - The phone head-tracker page is macOS-only for now; OSC /ypr on UDP 9000 works everywhere.
+          NOTES
+          gh release create "${GITHUB_REF_NAME}" dist/*.zip --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --notes-file notes.md
