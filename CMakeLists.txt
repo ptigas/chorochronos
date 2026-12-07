@@ -3,25 +3,48 @@ project(ARSSpatial VERSION 0.1.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
+if(MSVC)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")   # static CRT: no VC++ redistributable needed
+endif()
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
 add_subdirectory(third_party/JUCE)
 
+# zlib for libmysofa on Windows (macOS/Linux use the system zlib)
+if(WIN32)
+  include(FetchContent)
+  FetchContent_Declare(zlib GIT_REPOSITORY https://github.com/madler/zlib.git GIT_TAG v1.3.1)
+  set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(zlib)
+  set(ZLIB_INCLUDE_DIRS ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
+  set(ZLIB_LIBRARIES zlibstatic)
+endif()
+
 # libmysofa (SOFA HRTF reader, also used by SPARTA) - static, no tests
 set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
 add_subdirectory(third_party/libmysofa EXCLUDE_FROM_ALL)
+if(WIN32)
+  target_include_directories(mysofa-static PRIVATE ${ZLIB_INCLUDE_DIRS})
+  target_link_libraries(mysofa-static PRIVATE zlibstatic)
+endif()
 set(MYSOFA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libmysofa/src/hrtf ${CMAKE_CURRENT_BINARY_DIR}/third_party/libmysofa/src)
+
+if(APPLE)
+  set(ARS_FORMATS AU VST3)
+else()
+  set(ARS_FORMATS VST3)
+endif()
 
 juce_add_plugin(ARSSpatial
     COMPANY_NAME "ARS"
     BUNDLE_ID "org.ars.spatial"
     PLUGIN_MANUFACTURER_CODE Arsx
     PLUGIN_CODE Arsp
-    FORMATS AU VST3
+    FORMATS ${ARS_FORMATS}
     PRODUCT_NAME "ARS Spatial"
     DESCRIPTION "Speaker-array spatializer with HRTF headphone monitoring"
     IS_SYNTH FALSE
@@ -43,7 +66,6 @@ target_sources(ARSSpatial PRIVATE
     Source/Hrtf.cpp
     Source/HeadphoneEq.cpp
     Source/MotionScript.cpp
-    Source/PhoneServer.mm
     third_party/qrcodegen/cpp/qrcodegen.cpp
     Source/Registry.cpp
     Source/RoomEngine.cpp
@@ -56,8 +78,16 @@ target_compile_definitions(ARSSpatial PUBLIC
     JUCE_VST3_CAN_REPLACE_VST2=0)
 
 target_include_directories(ARSSpatial PRIVATE ${MYSOFA_INCLUDES} third_party/qrcodegen/cpp)
-set_source_files_properties(Source/PhoneServer.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
-target_link_libraries(ARSSpatial PRIVATE "-framework Network" "-framework Security" "-framework Foundation")
+if(APPLE)
+  set(ARS_PHONE_SERVER Source/PhoneServer.mm)
+  set_source_files_properties(Source/PhoneServer.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+  set(ARS_PLATFORM_LIBS "-framework Network" "-framework Security" "-framework Foundation")
+else()
+  set(ARS_PHONE_SERVER Source/PhoneServer_stub.cpp)   # phone server: macOS only for now
+  set(ARS_PLATFORM_LIBS "")
+endif()
+target_sources(ARSSpatial PRIVATE ${ARS_PHONE_SERVER})
+target_link_libraries(ARSSpatial PRIVATE ${ARS_PLATFORM_LIBS})
 target_link_libraries(ARSSpatial
     PRIVATE
         ARSData
@@ -75,8 +105,8 @@ target_link_libraries(ARSSpatial
 # offline test harness (not part of the plugin)
 juce_add_console_app(ARSRenderTest PRODUCT_NAME "ars_render_test")
 target_include_directories(ARSRenderTest PRIVATE ${MYSOFA_INCLUDES} third_party/qrcodegen/cpp)
-target_link_libraries(ARSRenderTest PRIVATE "-framework Network" "-framework Security" "-framework Foundation")
-target_sources(ARSRenderTest PRIVATE test/render_test.cpp Source/Layout.cpp Source/Hrtf.cpp Source/HeadphoneEq.cpp Source/MotionScript.cpp Source/PhoneServer.mm third_party/qrcodegen/cpp/qrcodegen.cpp Source/Registry.cpp
+target_link_libraries(ARSRenderTest PRIVATE ${ARS_PLATFORM_LIBS})
+target_sources(ARSRenderTest PRIVATE test/render_test.cpp Source/Layout.cpp Source/Hrtf.cpp Source/HeadphoneEq.cpp Source/MotionScript.cpp ${ARS_PHONE_SERVER} third_party/qrcodegen/cpp/qrcodegen.cpp Source/Registry.cpp
     Source/RoomEngine.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
 target_compile_definitions(ARSRenderTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="ARS Spatial")
 target_link_libraries(ARSRenderTest PRIVATE ARSData mysofa-static juce::juce_osc juce::juce_javascript juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp
