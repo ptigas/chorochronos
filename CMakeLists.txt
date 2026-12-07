@@ -49,8 +49,9 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
 add_subdirectory(third_party/libmysofa EXCLUDE_FROM_ALL)
 if(WIN32)
+  # headers only: zlib itself is linked into the plugin (linking it to mysofa-static breaks libmysofa's export set)
   target_include_directories(mysofa-static PRIVATE ${ZLIB_INCLUDE_DIRS})
-  target_link_libraries(mysofa-static PRIVATE zlibstatic)
+  list(APPEND ARS_ZLIB_LINK zlibstatic)
 endif()
 set(MYSOFA_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libmysofa/src/hrtf ${CMAKE_CURRENT_BINARY_DIR}/third_party/libmysofa/src)
 
@@ -108,7 +109,7 @@ else()
   set(ARS_PLATFORM_LIBS "-framework Network" "-framework Security" "-framework Foundation")
 endif()
 target_sources(ARSSpatial PRIVATE ${ARS_PHONE_SERVER})
-target_link_libraries(ARSSpatial PRIVATE ${ARS_PLATFORM_LIBS})
+target_link_libraries(ARSSpatial PRIVATE ${ARS_PLATFORM_LIBS} ${ARS_ZLIB_LINK})
 target_link_libraries(ARSSpatial
     PRIVATE
         ARSData
@@ -126,7 +127,7 @@ target_link_libraries(ARSSpatial
 # offline test harness (not part of the plugin)
 juce_add_console_app(ARSRenderTest PRODUCT_NAME "ars_render_test")
 target_include_directories(ARSRenderTest PRIVATE ${MYSOFA_INCLUDES} third_party/qrcodegen/cpp)
-target_link_libraries(ARSRenderTest PRIVATE ${ARS_PLATFORM_LIBS})
+target_link_libraries(ARSRenderTest PRIVATE ${ARS_PLATFORM_LIBS} ${ARS_ZLIB_LINK})
 target_sources(ARSRenderTest PRIVATE test/render_test.cpp Source/Layout.cpp Source/Hrtf.cpp Source/HeadphoneEq.cpp Source/MotionScript.cpp ${ARS_PHONE_SERVER} third_party/qrcodegen/cpp/qrcodegen.cpp Source/Registry.cpp
     Source/RoomEngine.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
 target_compile_definitions(ARSRenderTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="ARS Spatial")
