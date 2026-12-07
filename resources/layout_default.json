@@ -1,0 +1,44 @@
+{
+  "name": "Ars Electronica - Forum Wallis 2024 (16ch)",
+  "notes": [
+    "Coordinates in metres. Origin = centre of the audience area. +x = right, +y = towards the front (speakers 1/2), z = height above floor.",
+    "Positions were measured off the schematic drawing at 1 px = 1 cm and mirrored to be symmetric. THE SCALE IS A GUESS:",
+    "replace x/y/z with measured values from the venue (or set 'scale') before trusting distances/delays.",
+    "'ind' (speakers 13-16, JBL) is copied from the drawing as-is."
+  ],
+  "scale": 1.0,
+  "ear_height": 1.2,
+  "room": { "x_min": -7.5, "x_max": 7.5, "y_min": -6.0, "y_max": 6.0, "ceiling": 5.0, "rt60": 1.1 },
+  "speakers": [
+    { "ch": 1,  "x": -0.75, "y":  4.70, "z": 1.8, "model": "Genelec 8020" },
+    { "ch": 2,  "x":  0.75, "y":  4.70, "z": 1.8, "model": "Genelec 8020" },
+    { "ch": 3,  "x": -1.67, "y":  2.83, "z": 1.8, "model": "Genelec 8030" },
+    { "ch": 4,  "x":  1.67, "y":  2.83, "z": 1.8, "model": "Genelec 8030" },
+    { "ch": 5,  "x": -5.48, "y":  2.78, "z": 1.8, "model": "Genelec 8040" },
+    { "ch": 6,  "x":  5.48, "y":  2.78, "z": 1.8, "model": "Genelec 8040" },
+    { "ch": 7,  "x": -5.54, "y": -4.73, "z": 1.8, "model": "Genelec 8040" },
+    { "ch": 8,  "x":  5.54, "y": -4.73, "z": 1.8, "model": "Genelec 8040" },
+    { "ch": 9,  "x": -2.75, "y":  3.60, "z": 1.8, "model": "Genelec 8020", "group": "green" },
+    { "ch": 10, "x":  2.75, "y":  3.60, "z": 1.8, "model": "Genelec 8020", "group": "green" },
+    { "ch": 11, "x": -2.75, "y": -4.15, "z": 1.8, "model": "Genelec 8020", "group": "green" },
+    { "ch": 12, "x":  2.75, "y": -4.15, "z": 1.8, "model": "Genelec 8020", "group": "green" },
+    { "ch": 13, "x": -4.05, "y":  2.33, "z": 1.8, "model": "JBL", "tag": "ind" },
+    { "ch": 14, "x":  4.05, "y":  2.33, "z": 1.8, "model": "JBL", "tag": "ind" },
+    { "ch": 15, "x": -6.37, "y": -0.22, "z": 1.8, "model": "JBL", "tag": "ind" },
+    { "ch": 16, "x":  6.37, "y": -0.22, "z": 1.8, "model": "JBL", "tag": "ind" }
+  ],
+  "seats": {
+    "centre":      { "x":  0.0, "y":  0.0, "yaw": 0 },
+    "front row":   { "x":  0.0, "y":  1.8, "yaw": 0 },
+    "back row":    { "x":  0.0, "y": -3.0, "yaw": 0 },
+    "left aisle":  { "x": -3.5, "y":  0.0, "yaw": 0 },
+    "right aisle": { "x":  3.5, "y":  0.0, "yaw": 0 },
+    "mix position":{ "x":  0.0, "y": -3.8, "yaw": 0 }
+  },
+  "models": {
+    "Genelec 8020": { "hp_hz": 62, "lp_hz": 21000 },
+    "Genelec 8030": { "hp_hz": 54, "lp_hz": 21000 },
+    "Genelec 8040": { "hp_hz": 45, "lp_hz": 21000 },
+    "JBL":          { "hp_hz": 50, "lp_hz": 18000 }
+  }
+}

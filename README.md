@@ -1,0 +1,111 @@
+# chorochronos
+
+*χωρόχρονος — space-time.*
+
+An AU / VST3 plugin for composing spatial music for a **fixed loudspeaker array** (e.g. a 16-channel concert
+setup) inside your DAW, and for **hearing that array on headphones** from any seat in the venue.
+
+Built for an acousmatic piece for a 16-loudspeaker room; the speaker layout is a JSON file, so any array works.
+
+![roles](https://img.shields.io/badge/roles-Source%20%2F%20Room-3c78d8) ![formats](https://img.shields.io/badge/formats-AU%20%7C%20VST3-555)
+
+## How it works
+
+One plugin, two roles (all instances share memory inside the host process):
+
+- **Source** – put it last on every track you want to place in space. It takes the track's audio (mono sum) and
+  hands it to the Room. Parameters: X, Y (metres), Spread, Rolloff, Gain — all automatable — or a live-coded
+  JavaScript motion script.
+- **Room** – put one on the Master. It pans every Source onto the loudspeakers with **DBAP** (distance-based
+  amplitude panning), then either
+  - renders every loudspeaker as a point source in the room to **binaural headphones** (HRTF), relative to a
+    listener you can move and turn, or
+  - outputs the raw feeds of one speaker pair (for exporting stems), and/or
+  - records all speaker feeds to one multichannel WAV in a single pass.
+
+```
+ track ─ [Source] ─┐                       ┌─► headphones (HRTF, listener position / head direction)
+ track ─ [Source] ─┼─► Room (on Master) ───┼─► speaker-pair outputs (export)
+ track ─ [Source] ─┘    DBAP → N speakers  └─► N-channel WAV recording
+ normal tracks ───────────────────(dry)────► headphones
+```
+
+## Headphone rendering
+
+For every loudspeaker (and its 6 first-order wall/floor/ceiling reflections, image-source model):
+
+- propagation delay and 1/r level from the speaker to the listener (precedence effects off-centre),
+- HRTF: measured HRIRs converted to **minimum phase + per-ear ITD** (low-passed cross-correlation),
+  **triangulated (VBAP-weighted) interpolation** between the 3 surrounding measurements on a 1° grid,
+  optional **diffuse-field equalisation**,
+- full **head rotation** (yaw / pitch / roll) for head tracking,
+- per-model speaker high-pass, a diffuse late tail, a front/back contrast control, a "focus" beam,
+- a distance law (dB per doubling, near distance, curve) applied to the speaker feeds themselves.
+
+Default HRTF: **SADIE II, Neumann KU100** (University of York, Apache-2.0). Load any SOFA
+(`SimpleFreeFieldHRIR`) file — e.g. a personal HRTF — via *Load SOFA / HRTF…* (read with libmysofa).
+Headphone correction: load an [AutoEQ](https://github.com/jaakkopasanen/AutoEq) `ParametricEQ.txt` profile.
+
+## Live-coded motion
+
+Each Source has a code editor (⌘↵ to run). Define `pos(t, beat, bpm)` and return where the source is:
+
+```js
+function pos(t, beat, bpm) {
+  return orbit(beat, 4.5, 8);                               // one clockwise turn every 2 bars
+  // return glide(beat, [1, 10, 6, 16, 8, 12, 11, 7], 1);   // slide speaker to speaker
+  // return hop(beat, [3, 4, 13, 14], 0.5);                 // jump between speakers on 8ths
+  // return { x: 6 * noise(t * 0.3), y: 5 * noise(t * 0.3 + 17), spread: 0.6, gain: -3 };
+}
+```
+
+`beat` follows the host transport (deterministic for bouncing). Return `{x, y}` (metres, +y = front) and
+optionally `spread`, `gain` (dB), `rolloff`. Helpers: `TAU, mix, clamp, fract, smoothstep, noise, polar,
+orbit, speaker(n), hop, glide`. Scripts run in QuickJS (JUCE) with a 5 ms limit per call.
+
+## Phone head tracker
+
+The Room serves a small web page over HTTPS on your local network (a QR code appears on the Room's map).
+Open it on a phone: it uses the phone's orientation sensors as a head tracker (on the head or handheld),
+shows the venue rotating around your head, and has a pad to walk around the room. Phone browsers only allow
+motion sensors on secure pages, so the plugin generates a self-signed certificate on first use (accept the
+warning once). OSC `/ypr` (degrees) on UDP 9000 is also accepted, e.g. from other head trackers.
+
+## Build (macOS)
+
+```sh
+git clone --recursive https://github.com/ptigas/chorochronos.git
+cd chorochronos
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+./install.sh          # quit your DAW first: replacing a loaded plugin binary breaks it
+```
+
+Requires Xcode command line tools and CMake. The phone server uses macOS Network.framework.
+`build/ARSRenderTest_artefacts/Release/ARSRenderTest` is an offline render harness used for testing.
+
+## Layout file
+
+```json
+{
+  "name": "My venue", "scale": 1.0, "ear_height": 1.2,
+  "room": { "x_min": -7.5, "x_max": 7.5, "y_min": -6, "y_max": 6, "ceiling": 5.0, "rt60": 1.1 },
+  "speakers": [ { "ch": 1, "x": -0.75, "y": 4.7, "z": 1.8, "model": "Genelec 8020" }, ... ],
+  "seats": { "centre": { "x": 0, "y": 0, "yaw": 0 }, ... },
+  "models": { "Genelec 8020": { "hp_hz": 62 } }
+}
+```
+
+Metres; origin = audience centre; +x right, +y towards the front. `tools/make_hrtf.py` converts SOFA files to the
+embedded `.arshrtf` format.
+
+## Notes
+
+- Mute / solo / faders of Source tracks don't affect the Room (audio is taken inside the plugin); use the
+  Source's Gain, stop the clip, or bypass the plugin.
+- Use a single format (VST3 *or* AU) for all instances, and one Room per project (a Room on the Master wins).
+- The Source → Room hand-off adds ~12 ms of latency.
+
+## Licence
+
+AGPL-3.0 (see `LICENSE`), as required by JUCE's open-source licence. Third-party components and data: see `NOTICE`.

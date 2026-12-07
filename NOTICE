@@ -1,0 +1,24 @@
+chorochronos includes or uses the following third-party components and data.
+
+JUCE (third_party/JUCE, git submodule)
+  https://juce.com  -  used under the GNU Affero General Public License v3.
+
+libmysofa (third_party/libmysofa, git submodule)
+  https://github.com/hoene/libmysofa  -  BSD-3-Clause licence.
+
+QR Code generator library (third_party/qrcodegen, git submodule)
+  https://github.com/nayuki/QR-Code-generator  -  Copyright (c) Project Nayuki, MIT licence.
+
+QuickJS (bundled inside JUCE's juce_javascript module)
+  MIT licence.
+
+resources/sadie2_ku100_48k.arshrtf
+  Converted from the SADIE II database, subject D1 (Neumann KU100), 48 kHz HRIRs.
+  Copyright 2018, University of York. Licensed under the Apache License, Version 2.0.
+  https://www.york.ac.uk/sadie-project/  -  https://doi.org/10.5281/zenodo.12092466
+  Changes: converted from SOFA to the plugin's .arshrtf format (float32, 256 taps); no other changes.
+  Reference: C. Armstrong, L. Thresh, D. Murphy, G. Kearney, "A Perceptual Evaluation of Individual and
+  Non-Individual HRTFs: A Case Study of the SADIE II Database", Applied Sciences 8(11), 2018.
+
+resources/layout_default.json
+  Example 16-channel loudspeaker layout; positions estimated from a schematic drawing.

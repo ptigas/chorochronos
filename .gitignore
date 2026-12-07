@@ -1,0 +1,5 @@
+build/
+*.asd
+.DS_Store
+__pycache__/
+hrtf_src/
