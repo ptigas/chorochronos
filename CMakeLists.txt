@@ -20,7 +20,8 @@ if(WIN32)
   set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
   FetchContent_MakeAvailable(zlib)
   set(ZLIB_INCLUDE_DIRS ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
-  set(ZLIB_LIBRARIES zlibstatic)
+  # ZLIB_LIBRARIES deliberately left unset: libmysofa would link it into mysofa-static and its
+  # install(EXPORT) then fails; zlibstatic is linked into the plugin instead (ARS_ZLIB_LINK)
 endif()
 
 # Phone head-tracker server: native Network.framework on macOS, portable Mbed TLS elsewhere
