@@ -46,6 +46,7 @@ struct Registry
     // listener state published by the Room (for display in Source editors)
     std::atomic<float> lx { 0 }, ly { 0 }, lyaw { 0 }, lfocus { 0 };
     std::atomic<float> dlaw { 6 }, dref { 2 }, dcurve { 1 };
+    std::atomic<bool> direct { false };
     std::atomic<float> speakerLevel[64] {};
 
 private:

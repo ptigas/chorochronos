@@ -137,6 +137,17 @@ void RoomEngine::prepare (double sampleRate, int block, std::shared_ptr<const La
             v.taps = k == 0 ? HrtfModel::kTaps : HrtfModel::kShortTaps;
             for (auto& h : v.hist) h.assign ((size_t) (v.taps - 1 + maxBlock), 0.0f);
         }
+    srcV.clear();
+    srcV.resize ((size_t) Registry::kMaxSources * (1 + kReflections));
+    for (int i = 0; i < Registry::kMaxSources; ++i)
+        for (int k = 0; k <= kReflections; ++k)
+        {
+            auto& v = srcV[(size_t) (i * (1 + kReflections) + k)];
+            v.spk = i;
+            v.kind = k;
+            v.taps = k == 0 ? HrtfModel::kTaps : HrtfModel::kShortTaps;
+            for (auto& h : v.hist) h.assign ((size_t) (v.taps - 1 + maxBlock), 0.0f);
+        }
     feed.assign ((size_t) N, std::vector<float> ((size_t) maxBlock, 0.0f));
     feedPtrs.resize ((size_t) N);
     for (int i = 0; i < N; ++i) feedPtrs[(size_t) i] = feed[(size_t) i].data();
@@ -146,7 +157,7 @@ void RoomEngine::prepare (double sampleRate, int block, std::shared_ptr<const La
     for (auto& r : rd) r.assign ((size_t) maxBlock, 0.0f);
     vout.assign ((size_t) maxBlock, 0.0f);
     shelfA = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 2000.0f / (float) fs);   // one-pole @ 2 kHz
-    for (auto& s : src) { s.prevGain.assign ((size_t) N, 0.0f); s.fresh = true; s.gen = 0; }
+    for (auto& s : src) { s.prevGain.assign ((size_t) N, 0.0f); s.fresh = true; s.gen = 0; s.dline.assign ((size_t) dlen, 0.0f); s.silentBlocks = 1 << 20; }
     limGain = 1.0f;
     if (hpEq) hpEq->prepare (fs);
 
@@ -187,6 +198,13 @@ float RoomEngine::distanceGainDb (float d, float law, float ref, float curve)
     return juce::jlimit (-90.0f, 12.0f, -law * shaped);
 }
 
+float RoomEngine::sourceGain (const SourceSlot& s, const RoomParams& p) const
+{
+    const float x = s.x.load(), y = s.y.load();
+    const float dgain = p.distLaw > 0.001f ? juce::Decibels::decibelsToGain (distanceGainDb (std::sqrt (x * x + y * y), p.distLaw, p.distRef, p.distCurve), -90.0f) : 1.0f;
+    return s.gain.load() * dgain;
+}
+
 void RoomEngine::dbap (const SourceSlot& s, std::vector<float>& g, const RoomParams& p) const
 {
     const float x = s.x.load(), y = s.y.load(), sp = s.spread.load(), ro = s.rolloff.load(), gain = s.gain.load();
@@ -205,10 +223,10 @@ void RoomEngine::dbap (const SourceSlot& s, std::vector<float>& g, const RoomPar
     for (auto& v : g) v *= nrm;
 }
 
-void RoomEngine::renderVSrc (VSrc& v, const RoomParams& p, int n, float* outL, float* outR, const float rot[9])
+void RoomEngine::renderVSrc (VSrc& v, float bx, float by, float bz, const std::vector<float>& dl, bool,
+                             const RoomParams& p, int n, float* outL, float* outR, const float rot[9])
 {
-    const auto& S = layout->speakers[(size_t) v.spk];
-    auto& sp = spk[(size_t) v.spk];
+    struct { float x, y, z; } S { bx, by, bz };
     // image-source position (first-order reflections off a shoebox room)
     float px = S.x, py = S.y, pz = S.z, refl = 1.0f;
     if (v.kind > 0)
@@ -280,7 +298,7 @@ void RoomEngine::renderVSrc (VSrc& v, const RoomParams& p, int n, float* outL, f
             const double fl = std::floor (rp);
             const int64_t i0 = (int64_t) fl;
             const float fr = (float) (rp - fl);
-            const float a = sp.dline[(size_t) (i0 & dMask)], b = sp.dline[(size_t) ((i0 + 1) & dMask)];
+            const float a = dl[(size_t) (i0 & dMask)], b = dl[(size_t) ((i0 + 1) & dMask)];
             cur[t] = (a + (b - a) * fr) * (v.prevG + dg * (float) (t + 1));
         }
         const float* hist = v.hist[ear].data();
@@ -359,6 +377,12 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
         s.level.store (std::sqrt (e / (float) n));
         dbap (s, gains, p);
         auto& st = src[sIdx];
+        if (p.direct && p.mode == 0)
+        {
+            const float g = sourceGain (s, p);
+            for (int t = 0; t < n; ++t) st.dline[(size_t) ((widx + t) & dMask)] = tmp[(size_t) t] * g;
+            st.silentBlocks = e > 1e-14f ? 0 : st.silentBlocks + 1;
+        }
         if (st.fresh) { st.prevGain = gains; st.fresh = false; }
         for (int i = 0; i < N; ++i)
         {
@@ -406,7 +430,13 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
     if (model == nullptr) { widx += n; return; }   // HRTF still being prepared
 
     // 2b. write speaker signals into their delay lines
-    for (int i = 0; i < N; ++i)
+    if (p.direct != lastDirect)   // switching monitor mode: restart the renderers' ramps
+    {
+        for (auto& v : vsrc) v.prevDL = -1;
+        for (auto& v : srcV) v.prevDL = -1;
+        lastDirect = p.direct;
+    }
+    for (int i = 0; i < (p.direct ? 0 : N); ++i)
     {
         auto& k = spk[(size_t) i];
         const float* f = feed[(size_t) i].data();
@@ -434,11 +464,26 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
     for (int t = 0; t < n; ++t) fade[(size_t) t] = (float) (t + 1) / (float) n;
 
     const int quietLimit = (int) ((double) (dMask + 1) / n) + 2;
-    for (auto& v : vsrc)
+    if (! p.direct)
     {
-        if (v.kind > 0 && p.reflections < 0.001f) { v.prevDL = -1; continue; }
-        if (spk[(size_t) v.spk].silentBlocks > quietLimit) { v.prevDL = -1; continue; }   // nothing left in the delay line
-        renderVSrc (v, p, n, outL, outR, rot);
+        for (auto& v : vsrc)
+        {
+            if (v.kind > 0 && p.reflections < 0.001f) { v.prevDL = -1; continue; }
+            if (spk[(size_t) v.spk].silentBlocks > quietLimit) { v.prevDL = -1; continue; }   // nothing left in the delay line
+            const auto& S = layout->speakers[(size_t) v.spk];
+            renderVSrc (v, S.x, S.y, S.z, spk[(size_t) v.spk].dline, true, p, n, outL, outR, rot);
+        }
+    }
+    else
+    {
+        // direct: every source is a point source at ear height, same HRTF / distance / reflections path
+        for (auto& v : srcV)
+        {
+            const auto& s = reg.slots[v.spk];
+            if (s.active.load() == 0 || src[v.spk].silentBlocks > quietLimit) { v.prevDL = -1; continue; }
+            if (v.kind > 0 && p.reflections < 0.001f) { v.prevDL = -1; continue; }
+            renderVSrc (v, s.x.load(), s.y.load(), layout->earZ, src[v.spk].dline, false, p, n, outL, outR, rot);
+        }
     }
 
     // 3. diffuse late tail, excited by the whole array

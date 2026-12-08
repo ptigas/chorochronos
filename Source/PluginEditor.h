@@ -81,8 +81,9 @@ private:
     ARSProcessor& proc;
     MapView map;
     QrView qr;
-    juce::ComboBox roleBox, modeBox, seatBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> roleAtt, modeAtt;
+    juce::ComboBox roleBox, modeBox, seatBox, monitorBox;
+    juce::Label monitorLabel { {}, "MONITOR" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> roleAtt, modeAtt, monitorAtt;
     struct LabeledSlider
     {
         juce::String id;

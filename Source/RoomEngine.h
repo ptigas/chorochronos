@@ -22,6 +22,7 @@ struct RoomParams
     float distCurve = 1.0f;            // 1 = power law; > 1 = fall-off accelerates with distance
     float rearShadow = 0.5f;           // extra high-frequency loss for sources behind the head (0..1)
     bool headphoneEq = true;
+    bool direct = false;               // headphones: render sources directly instead of through the speaker array
     int mode = 0;                      // 0 = headphones (HRTF), k = raw feeds of speaker pair (2k-1, 2k)
 };
 
@@ -102,6 +103,8 @@ private:
         int64_t readPos = 0;
         std::vector<float> prevGain;
         bool fresh = true;
+        std::vector<float> dline;   // direct monitoring: the source's own (gain-applied) signal
+        int silentBlocks = 1 << 20;
     };
 
     void pullSource (int slot, float* dst, int n);
@@ -109,7 +112,9 @@ private:
 public:
     static float distanceGainDb (float d, float law, float ref, float curve);
 private:
-    void renderVSrc (VSrc&, const RoomParams&, int n, float* outL, float* outR, const float rot[9]);
+    float sourceGain (const SourceSlot& s, const RoomParams& p) const;
+    void renderVSrc (VSrc&, float bx, float by, float bz, const std::vector<float>& dl, bool speakerModel,
+                     const RoomParams&, int n, float* outL, float* outR, const float rot[9]);
 
     double fs = 48000;
     int maxBlock = 512;
@@ -118,6 +123,8 @@ private:
     std::shared_ptr<HeadphoneEq> hpEq, pendingEq;
     std::vector<Spk> spk;
     std::vector<VSrc> vsrc;
+    std::vector<VSrc> srcV;   // direct mode: (1 + kReflections) per source slot
+    bool lastDirect = false;
     Src src[Registry::kMaxSources];
     std::vector<std::vector<float>> feed;
     std::vector<const float*> feedPtrs;

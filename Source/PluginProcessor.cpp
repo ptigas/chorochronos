@@ -69,6 +69,7 @@ APVTS::ParameterLayout ARSProcessor::createParams()
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "level", 1 }, "Wet (spatial) Level", NormalisableRange<float> (-24.f, 12.f, 0.1f), 0.f, dB));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "dry", 1 }, "Dry (normal tracks)", NormalisableRange<float> (-60.f, 6.f, 0.1f, 2.0f), 0.f, dB));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "mode", 1 }, "Output", modeNames(), 0));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "monitor", 1 }, "Monitor", StringArray { "Speakers", "Direct" }, 0));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "dfe", 1 }, "Diffuse-field EQ", true, AudioParameterBoolAttributes{}.withAutomatable (false)));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "hpeq", 1 }, "Headphone EQ", true));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "track", 1 }, "Head Tracking", true, AudioParameterBoolAttributes{}.withAutomatable (false)));
@@ -407,6 +408,8 @@ void ARSProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     reg.dlaw.store (p.distLaw); reg.dref.store (p.distRef); reg.dcurve.store (p.distCurve);
     p.headphoneEq = apvts.getRawParameterValue ("hpeq")->load() > 0.5f;
     p.mode = (int) apvts.getRawParameterValue ("mode")->load();
+    p.direct = apvts.getRawParameterValue ("monitor")->load() > 0.5f;
+    reg.direct.store (p.direct);
     reg.lx.store (p.lx); reg.ly.store (p.ly); reg.lyaw.store (p.yawDeg); reg.lfocus.store (p.focus);
 
     // dry: whatever reaches the Master that is not an ARS source (normal tracks, returns)

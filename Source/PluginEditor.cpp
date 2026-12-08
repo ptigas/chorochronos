@@ -151,8 +151,21 @@ void MapView::paint (juce::Graphics& g)
     const auto lp = toScreen (lx, ly);
     const bool room = reg.hasRoom();
 
-    // signal lines: listener <- active speakers
-    if (room)
+    const bool directMon = reg.direct.load();
+    // signal lines: listener <- active speakers (or, in direct monitoring, <- sounding sources)
+    if (room && directMon)
+    {
+        std::lock_guard<std::mutex> lk (reg.mutex);
+        for (auto& s : reg.slots)
+        {
+            if (s.active.load() == 0) continue;
+            const float lv = levelNorm (s.level.load());
+            if (lv < 0.4f) continue;
+            g.setColour (accent.withAlpha (juce::jmap (lv, 0.4f, 1.0f, 0.35f, 1.0f)));
+            g.drawLine (juce::Line<float> (toScreen (s.x.load(), s.y.load()), lp), 1.2f);
+        }
+    }
+    if (room && ! directMon)
         for (size_t i = 0; i < lay->speakers.size() && i < 64; ++i)
         {
             const float lv = levelNorm (reg.speakerLevel[i].load());
@@ -168,7 +181,7 @@ void MapView::paint (juce::Graphics& g)
         const auto p = toScreen (s.x, s.y);
         const float lv = i < 64 ? levelNorm (reg.speakerLevel[i].load()) : 0.0f;
         const juce::Rectangle<float> cab (p.x - 8, p.y - 11, 16, 22);
-        if (room && lv > 0.5f)
+        if (room && ! directMon && lv > 0.5f)
         {
             g.setColour (accent.withAlpha (juce::jmap (lv, 0.5f, 1.0f, 0.35f, 1.0f)));
             g.fillRect (cab);
@@ -424,6 +437,12 @@ ARSEditor::ARSEditor (ARSProcessor& p) : AudioProcessorEditor (p), proc (p), map
     modeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "mode", modeBox);
     addAndMakeVisible (modeBox);
 
+    monitorBox.addItemList ({ "SPEAKERS", "DIRECT" }, 1);
+    monitorAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "monitor", monitorBox);
+    monitorBox.setTooltip ("Headphones: hear the speaker array as it would sound in the venue, or the sources rendered directly");
+    addAndMakeVisible (monitorBox);
+    addAndMakeVisible (monitorLabel);
+
     seatBox.setTextWhenNothingSelected ("JUMP TO SEAT");
     seatBox.onChange = [this]
     {
@@ -541,8 +560,8 @@ ARSEditor::ARSEditor (ARSProcessor& p) : AudioProcessorEditor (p), proc (p), map
     addAndMakeVisible (info);
 
     setResizable (true, true);
-    setResizeLimits (900, 760, 2000, 1400);
-    setSize (1120, 860);
+    setResizeLimits (900, 820, 2000, 1400);
+    setSize (1120, 920);
     updateVisibility();
     startTimerHz (30);
 }
@@ -562,7 +581,8 @@ void ARSEditor::updateVisibility()
         s.label->setVisible (vis);
         s.slider->setVisible (vis);
     }
-    for (juce::Component* c : { (juce::Component*) &modeBox, (juce::Component*) &seatBox, (juce::Component*) &seatLabel, (juce::Component*) &recBtn,
+    for (juce::Component* c : { (juce::Component*) &modeBox, (juce::Component*) &seatBox, (juce::Component*) &seatLabel,
+                                (juce::Component*) &monitorBox, (juce::Component*) &monitorLabel, (juce::Component*) &recBtn,
                                 (juce::Component*) &layoutBtn, (juce::Component*) &hrtfBtn, (juce::Component*) &revealBtn,
                                 (juce::Component*) &hpEqBtn, (juce::Component*) &recentreBtn, (juce::Component*) &dfeTgl,
                                 (juce::Component*) &hpEqTgl, (juce::Component*) &trackTgl, (juce::Component*) &splitTgl, (juce::Component*) &autoUpdTgl, (juce::Component*) &qr })
@@ -671,7 +691,8 @@ void ARSEditor::paint (juce::Graphics& g)
     g.setFont (font (11.0f, true, 0.22f));
     const auto lay = proc.getLayout();
     const juce::String dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
-    const juce::String sub = room ? "ROOM" + dot + juce::String ((int) lay->speakers.size()) + " CH" + dot + "HEADPHONE MONITOR"
+    const juce::String sub = room ? "ROOM" + dot + juce::String ((int) lay->speakers.size()) + " CH" + dot
+                                        + (Registry::get().direct.load() ? "DIRECT MONITOR" : "SPEAKER MONITOR")
                                   : juce::String ("SOURCE");
     if (! bannerVisible) g.drawText (sub, 360, 14, juce::jmax (40, modeBox.getX() - 380), 26, juce::Justification::centredLeft);
     g.drawHorizontalLine (kHeader - 6, 24.0f, (float) getWidth() - 24.0f);
@@ -785,6 +806,11 @@ void ARSEditor::resized()
         section ("DISTANCE");
         sliderRows ({ "dlaw", "dref", "dcurve" });
         section ("OUTPUT");
+        {
+            auto row = side.removeFromTop (kRow);
+            monitorLabel.setBounds (row.removeFromLeft (98));
+            monitorBox.setBounds (row.reduced (6, 2));
+        }
         sliderRows ({ "level", "dry" });
 
         auto grid = [&] (juce::TextButton& a, juce::TextButton& b)

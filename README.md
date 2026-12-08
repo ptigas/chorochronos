@@ -32,6 +32,15 @@ One plugin, two roles (all instances share memory inside the host process):
  normal tracks ───────────────────(dry)────► headphones
 ```
 
+## Monitor modes (headphones)
+
+- **Speakers** – hear the loudspeaker array as it would sound in the venue: sources are panned onto the
+  speakers (DBAP) and every speaker is rendered binaurally from your seat.
+- **Direct** – hear the sources themselves: each source is rendered binaurally from its own position
+  (ear height), with no speakers in between. Same distance, reflections, head tracking and front/back cues.
+
+Recording and the speaker-pair outputs always carry the speaker feeds.
+
 ## Headphone rendering
 
 For every loudspeaker (and its 6 first-order wall/floor/ceiling reflections, image-source model):
