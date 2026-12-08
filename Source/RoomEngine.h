@@ -30,7 +30,9 @@ class Recorder
 public:
     Recorder() { thread.startThread(); }
     ~Recorder() { stop(); thread.stopThread (2000); }
-    bool start (const juce::File& file, double fs, int numChannels);
+    // split == false: one N-channel WAV at 'target' (a .wav path)
+    // split == true : N mono WAVs (spk01.wav ...) inside the folder 'target'
+    bool start (const juce::File& target, double fs, int numChannels, bool split);
     void stop();
     bool isRecording() const { return recording.load(); }
     double seconds() const { return fs > 0 ? (double) samples.load() / fs : 0.0; }
@@ -39,7 +41,7 @@ public:
 
 private:
     juce::TimeSliceThread thread { "ARS recorder" };
-    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
+    std::vector<std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter>> writers;
     juce::SpinLock lock;
     std::atomic<bool> recording { false };
     std::atomic<int64_t> samples { 0 };

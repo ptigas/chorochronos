@@ -93,8 +93,8 @@ private:
     juce::Label seatLabel { {}, "SEAT" };
     juce::TextButton recBtn { "Rec 16ch" }, revealBtn { "Renders" }, layoutBtn { "Layout" }, hrtfBtn { "SOFA / HRTF" },
         hpEqBtn { "HP EQ" }, recentreBtn { "Recentre" };
-    juce::ToggleButton dfeTgl { "Diffuse-field EQ" }, hpEqTgl { "HP EQ on" }, trackTgl { "Head tracking" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> dfeAtt, hpEqAtt, trackAtt;
+    juce::ToggleButton dfeTgl { "Diffuse-field EQ" }, hpEqTgl { "HP EQ on" }, trackTgl { "Head tracking" }, splitTgl { "Split files" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> dfeAtt, hpEqAtt, trackAtt, splitAtt;
     juce::Label info;
 
     // live coding (Source role)

@@ -23,27 +23,46 @@ inline float dot (const float* a, const float* b, int n)
 } // namespace
 
 // ------------------------------------------------------------------ Recorder
-bool Recorder::start (const juce::File& f, double sampleRate, int numChannels)
+bool Recorder::start (const juce::File& target, double sampleRate, int numChannels, bool split)
 {
     stop();
-    f.getParentDirectory().createDirectory();
-    std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (f);
-    if (static_cast<juce::FileOutputStream*> (os.get())->failedToOpen()) return false;
-    juce::WavAudioFormat wav;
-    auto opts = juce::AudioFormatWriterOptions{}.withSampleRate (sampleRate)
-                                                .withNumChannels (numChannels)
-                                                .withBitsPerSample (32)
-                                                .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
-    auto w = wav.createWriterFor (os, opts);
-    if (w == nullptr) return false;
-    auto tw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (w.release(), thread, 1 << 17);
+    auto open = [&] (const juce::File& f, int ch) -> std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter>
+    {
+        f.deleteFile();
+        std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (f);
+        if (static_cast<juce::FileOutputStream*> (os.get())->failedToOpen()) return nullptr;
+        juce::WavAudioFormat wav;
+        auto opts = juce::AudioFormatWriterOptions{}.withSampleRate (sampleRate).withNumChannels (ch).withBitsPerSample (32)
+                                                    .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+        auto w = wav.createWriterFor (os, opts);
+        if (w == nullptr) return nullptr;
+        return std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (w.release(), thread, 1 << 17);
+    };
+    std::vector<std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter>> ws;
+    if (split)
+    {
+        if (! target.createDirectory()) return false;
+        for (int c = 0; c < numChannels; ++c)
+        {
+            auto w = open (target.getChildFile ("spk" + juce::String (c + 1).paddedLeft ('0', 2) + ".wav"), 1);
+            if (w == nullptr) return false;
+            ws.push_back (std::move (w));
+        }
+    }
+    else
+    {
+        target.getParentDirectory().createDirectory();
+        auto w = open (target, numChannels);
+        if (w == nullptr) return false;
+        ws.push_back (std::move (w));
+    }
     {
         const juce::SpinLock::ScopedLockType sl (lock);
-        writer = std::move (tw);
+        writers = std::move (ws);
     }
     fs = sampleRate;
     samples.store (0);
-    currentFile = f;
+    currentFile = target;
     recording.store (true);
     return true;
 }
@@ -51,20 +70,29 @@ bool Recorder::start (const juce::File& f, double sampleRate, int numChannels)
 void Recorder::stop()
 {
     recording.store (false);
-    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> old;
+    std::vector<std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter>> old;
     {
         const juce::SpinLock::ScopedLockType sl (lock);
-        old = std::move (writer);
+        old.swap (writers);
     }
-    old.reset();   // flushes and closes the file
+    old.clear();   // flushes and closes the files
 }
 
 void Recorder::write (const float* const* data, int n)
 {
     if (! recording.load()) return;
     const juce::SpinLock::ScopedTryLockType sl (lock);
-    if (sl.isLocked() && writer != nullptr && writer->write (data, n))
-        samples.fetch_add (n);
+    if (! sl.isLocked() || writers.empty()) return;
+    bool ok = true;
+    if (writers.size() == 1)
+        ok = writers[0]->write (data, n);
+    else
+        for (size_t c = 0; c < writers.size(); ++c)
+        {
+            const float* one[1] = { data[c] };
+            ok = writers[c]->write (one, n) && ok;
+        }
+    if (ok) samples.fetch_add (n);
 }
 
 // ------------------------------------------------------------------ Engine

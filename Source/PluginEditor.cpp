@@ -442,9 +442,13 @@ ARSEditor::ARSEditor (ARSProcessor& p) : AudioProcessorEditor (p), proc (p), map
     recBtn.onClick = [this]
     {
         if (proc.recorder.isRecording()) { proc.recorder.stop(); return; }
-        auto f = proc.renderDir().getChildFile ("speakers16_" + juce::Time::getCurrentTime().formatted ("%Y%m%d_%H%M%S") + ".wav");
         auto lay = proc.getLayout();
-        if (! proc.recorder.start (f, proc.getSampleRate() > 0 ? proc.getSampleRate() : 48000.0, (int) lay->speakers.size()))
+        const int n = (int) lay->speakers.size();
+        const bool split = proc.apvts.getRawParameterValue ("recsplit")->load() > 0.5f;
+        const auto stamp = juce::Time::getCurrentTime().formatted ("%Y%m%d_%H%M%S");
+        auto target = split ? proc.renderDir().getChildFile ("take_" + stamp)
+                            : proc.renderDir().getChildFile ("speakers" + juce::String (n) + "_" + stamp + ".wav");
+        if (! proc.recorder.start (target, proc.getSampleRate() > 0 ? proc.getSampleRate() : 48000.0, n, split))
             info.setText ("COULD NOT START RECORDING", juce::dontSendNotification);
     };
     layoutBtn.onClick = [this]
@@ -485,7 +489,9 @@ ARSEditor::ARSEditor (ARSProcessor& p) : AudioProcessorEditor (p), proc (p), map
     dfeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "dfe", dfeTgl);
     hpEqAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "hpeq", hpEqTgl);
     trackAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "track", trackTgl);
-    for (auto* t : { &dfeTgl, &hpEqTgl, &trackTgl }) addAndMakeVisible (*t);
+    splitAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "recsplit", splitTgl);
+    splitTgl.setTooltip ("On: one mono WAV per speaker in a take folder. Off: one multichannel WAV.");
+    for (auto* t : { &dfeTgl, &hpEqTgl, &trackTgl, &splitTgl }) addAndMakeVisible (*t);
 
     // live coding
     scriptDoc.replaceAllContent (proc.getScript());
@@ -541,7 +547,7 @@ void ARSEditor::updateVisibility()
     for (juce::Component* c : { (juce::Component*) &modeBox, (juce::Component*) &seatBox, (juce::Component*) &seatLabel, (juce::Component*) &recBtn,
                                 (juce::Component*) &layoutBtn, (juce::Component*) &hrtfBtn, (juce::Component*) &revealBtn,
                                 (juce::Component*) &hpEqBtn, (juce::Component*) &recentreBtn, (juce::Component*) &dfeTgl,
-                                (juce::Component*) &hpEqTgl, (juce::Component*) &trackTgl, (juce::Component*) &qr })
+                                (juce::Component*) &hpEqTgl, (juce::Component*) &trackTgl, (juce::Component*) &splitTgl, (juce::Component*) &qr })
         c->setVisible (room);
     for (juce::Component* c : { (juce::Component*) scriptEditor.get(), (juce::Component*) &runBtn, (juce::Component*) &exampleBtn,
                                 (juce::Component*) &scriptTgl, (juce::Component*) &scriptStatus })
@@ -587,7 +593,7 @@ void ARSEditor::timerCallback()
         const juce::String dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
         s << ("HRTF " + hrtf + dot + "HP EQ " + (hp.isEmpty() ? juce::String ("none") : hp)).toUpperCase() << "\n" << "DSP " << dsp;
         if (proc.recorder.isRecording())
-            s << "\nREC " << juce::String (proc.recorder.seconds(), 1) << " S  " << proc.recorder.file().getFileName();
+            s << "\nREC " << juce::String (proc.recorder.seconds(), 1) << " S  " << proc.recorder.file().getFileName().toUpperCase();
         recBtn.setButtonText (proc.recorder.isRecording() ? "Stop rec" : "Rec 16ch");
         recBtn.setToggleState (proc.recorder.isRecording(), juce::dontSendNotification);
 
@@ -742,7 +748,9 @@ void ARSEditor::resized()
             auto row = side.removeFromTop (20);
             dfeTgl.setBounds (row.removeFromLeft (row.getWidth() / 2));
             hpEqTgl.setBounds (row);
-            trackTgl.setBounds (side.removeFromTop (20).removeFromLeft (kPanelW / 2));
+            auto row2 = side.removeFromTop (20);
+            trackTgl.setBounds (row2.removeFromLeft (row2.getWidth() / 2));
+            splitTgl.setBounds (row2);
         }
         side.removeFromTop (10);
         section ("PHONE");

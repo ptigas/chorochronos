@@ -12,6 +12,33 @@ static void setP (ARSProcessor& p, const char* id, float v)
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
+    if (auto* recDir = std::getenv ("ARS_RECORD"))   // record 2 s in both modes
+    {
+        const double fs = 48000; const int B = 512;
+        ARSProcessor room, src;
+        setP (room, "role", 1.0f); room.syncRole(); src.syncRole();
+        setP (src, "x", 0.0f); setP (src, "y", 4.7f); setP (src, "rolloff", 24.0f);
+        src.prepareToPlay (fs, B); room.prepareToPlay (fs, B); room.waitForModel (60000);
+        juce::Random rnd (5);
+        juce::AudioBuffer<float> sb (2, B), rb (2, B);
+        juce::MidiBuffer midi;
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            const bool split = mode == 1;
+            juce::File t (juce::String (recDir) + (split ? "/take_test" : "/speakers16_test.wav"));
+            if (! room.recorder.start (t, fs, 16, split)) { std::printf ("start failed\n"); return 1; }
+            for (int blk = 0; blk < (int) (2 * fs / B); ++blk)
+            {
+                for (int i = 0; i < B; ++i) { const float v = (rnd.nextFloat() * 2 - 1) * 0.3f; sb.setSample (0, i, v); sb.setSample (1, i, v); }
+                src.processBlock (sb, midi);
+                rb.clear();
+                room.processBlock (rb, midi);
+            }
+            room.recorder.stop();
+            std::printf ("%s: %.2f s -> %s\n", split ? "split" : "interleaved", room.recorder.seconds(), t.getFullPathName().toRawUTF8());
+        }
+        return 0;
+    }
     if (auto* snapDir = std::getenv ("ARS_SNAPSHOT"))   // render the real editor windows to PNG
     {
         const double fs = 48000; const int B = 512;

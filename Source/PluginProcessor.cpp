@@ -72,6 +72,7 @@ APVTS::ParameterLayout ARSProcessor::createParams()
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "hpeq", 1 }, "Headphone EQ", true));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "track", 1 }, "Head Tracking", true, AudioParameterBoolAttributes{}.withAutomatable (false)));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "script", 1 }, "Script Motion", false));
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "recsplit", 1 }, "Record Split Files", true, AudioParameterBoolAttributes{}.withAutomatable (false)));
     return l;
 }
 
