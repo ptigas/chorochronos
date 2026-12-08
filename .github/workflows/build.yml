@@ -24,10 +24,11 @@ jobs:
           $vst = Get-ChildItem -Recurse -Directory -Filter "ARS Spatial.vst3" build | Select-Object -First 1
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path $vst.FullName -DestinationPath "dist/chorochronos-windows-x64-vst3.zip"
+          Get-ChildItem dist/*.zip | ForEach-Object { (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower() | Out-File -Encoding ascii -NoNewline "$($_.FullName).sha256" }
       - uses: actions/upload-artifact@v4
         with:
           name: chorochronos-windows-x64-vst3
-          path: dist/*.zip
+          path: dist/*
 
   macos:
     runs-on: macos-latest
@@ -45,10 +46,11 @@ jobs:
           cd build/ARSSpatial_artefacts/Release
           zip -qry ../../../dist/chorochronos-macos-universal-vst3.zip "VST3/ARS Spatial.vst3"
           zip -qry ../../../dist/chorochronos-macos-universal-au.zip "AU/ARS Spatial.component"
+          cd ../../../dist && for f in *.zip; do shasum -a 256 "$f" | cut -d' ' -f1 > "$f.sha256"; done
       - uses: actions/upload-artifact@v4
         with:
           name: chorochronos-macos-universal
-          path: dist/*.zip
+          path: dist/*
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -65,6 +67,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ls -la dist
           cat > notes.md <<'NOTES'
           Unsigned builds.
           - Windows: unzip and copy "ARS Spatial.vst3" into C:\Program Files\Common Files\VST3
@@ -72,4 +75,4 @@ jobs:
             xattr -dr com.apple.quarantine "<path to the plugin>"
           - Phone head tracking: scan the QR code on the Room's map (same Wi-Fi), accept the certificate warning once.
           NOTES
-          gh release create "${GITHUB_REF_NAME}" dist/*.zip --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --notes-file notes.md
+          gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --notes-file notes.md

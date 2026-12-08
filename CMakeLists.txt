@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ARSSpatial VERSION 0.1.0)
+project(ARSSpatial VERSION 0.2.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
@@ -89,6 +89,7 @@ target_sources(ARSSpatial PRIVATE
     Source/Hrtf.cpp
     Source/HeadphoneEq.cpp
     Source/MotionScript.cpp
+    Source/Updater.cpp
     third_party/qrcodegen/cpp/qrcodegen.cpp
     Source/Registry.cpp
     Source/RoomEngine.cpp
@@ -96,6 +97,7 @@ target_sources(ARSSpatial PRIVATE
     Source/PluginEditor.cpp)
 
 target_compile_definitions(ARSSpatial PUBLIC
+    ARS_VERSION="${PROJECT_VERSION}"
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0)
@@ -117,6 +119,7 @@ target_link_libraries(ARSSpatial
         mysofa-static
         juce::juce_osc
         juce::juce_javascript
+        juce::juce_cryptography
         juce::juce_audio_utils
         juce::juce_audio_formats
         juce::juce_dsp
@@ -129,8 +132,8 @@ target_link_libraries(ARSSpatial
 juce_add_console_app(ARSRenderTest PRODUCT_NAME "ars_render_test")
 target_include_directories(ARSRenderTest PRIVATE ${MYSOFA_INCLUDES} third_party/qrcodegen/cpp)
 target_link_libraries(ARSRenderTest PRIVATE ${ARS_PLATFORM_LIBS} ${ARS_ZLIB_LINK})
-target_sources(ARSRenderTest PRIVATE test/render_test.cpp Source/Layout.cpp Source/Hrtf.cpp Source/HeadphoneEq.cpp Source/MotionScript.cpp ${ARS_PHONE_SERVER} third_party/qrcodegen/cpp/qrcodegen.cpp Source/Registry.cpp
+target_sources(ARSRenderTest PRIVATE test/render_test.cpp Source/Layout.cpp Source/Hrtf.cpp Source/HeadphoneEq.cpp Source/MotionScript.cpp Source/Updater.cpp ${ARS_PHONE_SERVER} third_party/qrcodegen/cpp/qrcodegen.cpp Source/Registry.cpp
     Source/RoomEngine.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
-target_compile_definitions(ARSRenderTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="ARS Spatial")
-target_link_libraries(ARSRenderTest PRIVATE ARSData mysofa-static juce::juce_osc juce::juce_javascript juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp
+target_compile_definitions(ARSRenderTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="ARS Spatial" ARS_VERSION="${PROJECT_VERSION}")
+target_link_libraries(ARSRenderTest PRIVATE ARSData mysofa-static juce::juce_osc juce::juce_javascript juce::juce_cryptography juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags)

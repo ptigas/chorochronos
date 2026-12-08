@@ -2,6 +2,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/Updater.h"
 
 static void setP (ARSProcessor& p, const char* id, float v)
 {
@@ -12,6 +13,27 @@ static void setP (ARSProcessor& p, const char* id, float v)
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
+    if (auto* mode = std::getenv ("ARS_UPDATE_TEST"))   // "check" or "install:<plugin folder>"
+    {
+        auto& u = Updater::get();
+        auto name = [] (Updater::State st)
+        {
+            const char* n[] = { "idle", "checking", "upToDate", "available", "downloading", "installed", "failed" };
+            return n[(int) st];
+        };
+        auto wait = [&] { for (int i = 0; i < 1200 && (u.state() == Updater::State::checking || u.state() == Updater::State::downloading); ++i) juce::Thread::sleep (100); };
+        std::printf ("current v%s\n", Updater::currentVersion().toRawUTF8());
+        u.checkNow(); wait();
+        std::printf ("check: %s  latest=%s  %s\n", name (u.state()), u.latestVersion().toRawUTF8(), u.message().toRawUTF8());
+        const juce::String m (mode);
+        if (m.startsWith ("install:") && u.state() == Updater::State::available)
+        {
+            u.installRootOverride = juce::File (m.fromFirstOccurrenceOf ("install:", false, false));
+            u.install(); wait();
+            std::printf ("install: %s  %s\n", name (u.state()), u.message().toRawUTF8());
+        }
+        return 0;
+    }
     if (auto* recDir = std::getenv ("ARS_RECORD"))   // record 2 s in both modes
     {
         const double fs = 48000; const int B = 512;

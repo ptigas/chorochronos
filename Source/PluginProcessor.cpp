@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "BinaryData.h"
+#include "Updater.h"
 #include <map>
 #include <mutex>
 
@@ -81,6 +82,7 @@ ARSProcessor::ARSProcessor()
                                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "ARS", createParams())
 {
+    Updater::cleanupPrevious();
     hrir = defaultHrir();
     layout = std::make_shared<const Layout> (Layout::defaultLayout());
     scriptCode = MotionScript::defaultCode();

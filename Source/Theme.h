@@ -120,6 +120,11 @@ public:
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
     {
         auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+        if ((bool) b.getProperties()["flat"])
+        {
+            if (over) { g.setColour (faint); g.fillRect (r); }
+            return;
+        }
         const bool hot = b.getToggleState() || (bool) b.getProperties()["accent"];
         if (down || b.getToggleState()) { g.setColour (hot ? accent.withAlpha (0.18f) : faint); g.fillRect (r); }
         else if (over) { g.setColour (faint); g.fillRect (r); }
@@ -133,7 +138,7 @@ public:
     {
         const bool hot = b.getToggleState() || (bool) b.getProperties()["accent"];
         g.setFont (getTextButtonFont (b, b.getHeight()));
-        g.setColour (hot ? accent : fg);
+        g.setColour (hot ? accent : (bool) b.getProperties()["flat"] ? dim : fg);
         g.drawText (b.getButtonText().toUpperCase(), b.getLocalBounds(), juce::Justification::centred);
     }
 

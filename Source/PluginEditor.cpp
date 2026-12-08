@@ -517,6 +517,24 @@ ARSEditor::ARSEditor (ARSProcessor& p) : AudioProcessorEditor (p), proc (p), map
     for (juce::Component* c : { (juce::Component*) &runBtn, (juce::Component*) &exampleBtn, (juce::Component*) &scriptTgl, (juce::Component*) &scriptStatus })
         addAndMakeVisible (*c);
 
+    // updates
+    versionBtn.setButtonText ("v" + Updater::currentVersion());
+    versionBtn.getProperties().set ("flat", true);
+    versionBtn.setTooltip ("Check for updates");
+    versionBtn.onClick = [] { Updater::get().checkNow(); };
+    updBtn.getProperties().set ("accent", true);
+    updBtn.onClick = [] { Updater::get().install(); };
+    laterBtn.onClick = [] { Updater::get().later(); };
+    skipBtn.onClick = [] { Updater::get().skip(); };
+    updLabel.setFont (font (11.0f, true, 0.12f));
+    updLabel.setJustificationType (juce::Justification::centredLeft);
+    autoUpdTgl.setToggleState (Updater::get().autoCheck(), juce::dontSendNotification);
+    autoUpdTgl.onClick = [this] { Updater::get().setAutoCheck (autoUpdTgl.getToggleState()); };
+    for (juce::Component* c : { (juce::Component*) &versionBtn, (juce::Component*) &updBtn, (juce::Component*) &laterBtn,
+                                (juce::Component*) &skipBtn, (juce::Component*) &updLabel, (juce::Component*) &autoUpdTgl })
+        addAndMakeVisible (*c);
+    Updater::get().checkIfDue();
+
     info.setColour (juce::Label::textColourId, dim);
     info.setJustificationType (juce::Justification::topLeft);
     info.setFont (font (10.0f, false, 0.04f));
@@ -547,7 +565,7 @@ void ARSEditor::updateVisibility()
     for (juce::Component* c : { (juce::Component*) &modeBox, (juce::Component*) &seatBox, (juce::Component*) &seatLabel, (juce::Component*) &recBtn,
                                 (juce::Component*) &layoutBtn, (juce::Component*) &hrtfBtn, (juce::Component*) &revealBtn,
                                 (juce::Component*) &hpEqBtn, (juce::Component*) &recentreBtn, (juce::Component*) &dfeTgl,
-                                (juce::Component*) &hpEqTgl, (juce::Component*) &trackTgl, (juce::Component*) &splitTgl, (juce::Component*) &qr })
+                                (juce::Component*) &hpEqTgl, (juce::Component*) &trackTgl, (juce::Component*) &splitTgl, (juce::Component*) &autoUpdTgl, (juce::Component*) &qr })
         c->setVisible (room);
     for (juce::Component* c : { (juce::Component*) scriptEditor.get(), (juce::Component*) &runBtn, (juce::Component*) &exampleBtn,
                                 (juce::Component*) &scriptTgl, (juce::Component*) &scriptStatus })
@@ -565,8 +583,37 @@ void ARSEditor::runScript()
     scriptStatus.setText (r.wasOk() ? juce::String ("OK - RUNNING") : r.getErrorMessage(), juce::dontSendNotification);
 }
 
+void ARSEditor::refreshUpdateBanner()
+{
+    using S = Updater::State;
+    auto& u = Updater::get();
+    const auto s = u.state();
+    juce::String text;
+    bool showUpd = false, showLater = false, showSkip = false;
+    switch (s)
+    {
+        case S::checking:    text = "CHECKING FOR UPDATES"; break;
+        case S::upToDate:    text = "UP TO DATE (V" + Updater::currentVersion() + ")"; showLater = true; break;
+        case S::available:   text = "UPDATE V" + u.latestVersion() + " AVAILABLE"; showUpd = showLater = showSkip = true; break;
+        case S::downloading: text = "UPDATING TO V" + u.latestVersion() + "  " + juce::String (juce::roundToInt (u.progress() * 100)) + "%"; break;
+        case S::installed:   text = "UPDATED TO V" + u.latestVersion() + " - RESTART YOUR DAW TO LOAD IT"; break;
+        case S::failed:      text = "UPDATE: " + u.message().toUpperCase(); showLater = true; break;
+        case S::idle:        break;
+    }
+    updLabel.setText (text, juce::dontSendNotification);
+    updLabel.setColour (juce::Label::textColourId, s == S::failed ? juce::Colour (0xffff4d4d) : (s == S::available || s == S::installed) ? accent : dim);
+    laterBtn.setButtonText (s == S::available ? "Later" : "OK");
+    updBtn.setVisible (showUpd);
+    laterBtn.setVisible (showLater);
+    skipBtn.setVisible (showSkip);
+    const bool vis = s != S::idle;
+    updLabel.setVisible (vis);
+    if (vis != bannerVisible) { bannerVisible = vis; resized(); repaint(); }
+}
+
 void ARSEditor::timerCallback()
 {
+    refreshUpdateBanner();
     if ((int) proc.role() != lastRole) { lastRole = (int) proc.role(); updateVisibility(); }
     map.repaint();
     const bool room = proc.role() == ARSProcessor::roleRoom;
@@ -626,7 +673,7 @@ void ARSEditor::paint (juce::Graphics& g)
     const juce::String dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
     const juce::String sub = room ? "ROOM" + dot + juce::String ((int) lay->speakers.size()) + " CH" + dot + "HEADPHONE MONITOR"
                                   : juce::String ("SOURCE");
-    g.drawText (sub, 300, 14, juce::jmax (40, modeBox.getX() - 320), 26, juce::Justification::centredLeft);
+    if (! bannerVisible) g.drawText (sub, 360, 14, juce::jmax (40, modeBox.getX() - 380), 26, juce::Justification::centredLeft);
     g.drawHorizontalLine (kHeader - 6, 24.0f, (float) getWidth() - 24.0f);
 
     // panel divider + section titles
@@ -674,7 +721,14 @@ void ARSEditor::resized()
     auto header = r.removeFromTop (kHeader).reduced (24, 14);
     roleBox.setBounds (header.removeFromRight (150));
     header.removeFromRight (8);
-    modeBox.setBounds (header.removeFromRight (190));
+    if (room) { modeBox.setBounds (header.removeFromRight (190)); header.removeFromRight (16); }
+    header.removeFromLeft (290);                     // title
+    versionBtn.setBounds (header.removeFromLeft (60));
+    header.removeFromLeft (10);
+    if (skipBtn.isVisible()) { skipBtn.setBounds (header.removeFromRight (60)); header.removeFromRight (6); }
+    if (laterBtn.isVisible()) { laterBtn.setBounds (header.removeFromRight (64)); header.removeFromRight (6); }
+    if (updBtn.isVisible()) { updBtn.setBounds (header.removeFromRight (80)); header.removeFromRight (10); }
+    updLabel.setBounds (header);
 
     auto side = juce::Rectangle<int> (panelX, kHeader + 14, kPanelW, getHeight() - kHeader - 30);
     auto left = juce::Rectangle<int> (0, kHeader, panelX - 24, getHeight() - kHeader);
@@ -751,6 +805,7 @@ void ARSEditor::resized()
             auto row2 = side.removeFromTop (20);
             trackTgl.setBounds (row2.removeFromLeft (row2.getWidth() / 2));
             splitTgl.setBounds (row2);
+            autoUpdTgl.setBounds (side.removeFromTop (20).removeFromLeft (kPanelW / 2));
         }
         side.removeFromTop (10);
         section ("PHONE");

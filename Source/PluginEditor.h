@@ -2,6 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
 #include "Theme.h"
+#include "Updater.h"
 
 class MapView : public juce::Component
 {
@@ -96,6 +97,13 @@ private:
     juce::ToggleButton dfeTgl { "Diffuse-field EQ" }, hpEqTgl { "HP EQ on" }, trackTgl { "Head tracking" }, splitTgl { "Split files" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> dfeAtt, hpEqAtt, trackAtt, splitAtt;
     juce::Label info;
+
+    // updates
+    juce::TextButton versionBtn, updBtn { "Update" }, laterBtn { "Later" }, skipBtn { "Skip" };
+    juce::Label updLabel;
+    juce::ToggleButton autoUpdTgl { "Auto-check updates" };
+    void refreshUpdateBanner();
+    bool bannerVisible = false;
 
     // live coding (Source role)
     juce::CodeDocument scriptDoc;
