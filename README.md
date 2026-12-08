@@ -75,6 +75,14 @@ warning once). OSC `/ypr` (degrees) on UDP 9000 is also accepted, e.g. from othe
 On macOS the server uses Network.framework; on Windows/Linux it uses Mbed TLS (fetched at configure time),
 which also generates the certificate.
 
+## Updates
+
+The plugin checks GitHub releases at most once a day (turn off with *Auto-check updates*; click the version
+number in the header to check now). **Update** downloads this platform's build, verifies its SHA-256, and
+installs it next to the running plugin (macOS: bundle swap; Windows: in-use files renamed, one admin prompt
+for Program Files). The new version loads the next time the DAW starts. Builds are ad-hoc signed, not
+notarised; updates installed by the plugin itself carry no quarantine flag.
+
 ## Build (macOS / Windows)
 
 ```sh

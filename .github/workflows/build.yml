@@ -40,6 +40,13 @@ jobs:
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
       - name: Build VST3 + AU
         run: cmake --build build --target ARSSpatial_VST3 ARSSpatial_AU --parallel
+      - name: Sign (ad-hoc) and verify
+        run: |
+          cd build/ARSSpatial_artefacts/Release
+          for b in "VST3/ARS Spatial.vst3" "AU/ARS Spatial.component"; do
+            codesign --force --deep --sign - --timestamp=none "$b"
+            codesign --verify --deep --strict --verbose=2 "$b"
+          done
       - name: Package
         run: |
           mkdir -p dist
