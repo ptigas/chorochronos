@@ -658,7 +658,8 @@ void ARSEditor::timerCallback()
             else if (line.startsWith ("DSP")) dsp = juce::String (juce::roundToInt (line.retainCharacters ("0123456789.").getFloatValue())) + "%";
         }
         const juce::String dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
-        s << ("HRTF " + hrtf + dot + "HP EQ " + (hp.isEmpty() ? juce::String ("none") : hp)).toUpperCase() << "\n" << "DSP " << dsp;
+        s << ("HRTF " + hrtf + dot + "HP EQ " + (hp.isEmpty() ? juce::String ("none") : hp)).toUpperCase() << "\n"
+          << "DSP " << dsp << dot << (Registry::get().mixLinkActive() ? "LIVE MIXER LINK ON" : "LIVE MIXER LINK OFF");
         if (proc.recorder.isRecording())
             s << "\nREC " << juce::String (proc.recorder.seconds(), 1) << " S  " << proc.recorder.file().getFileName().toUpperCase();
         recBtn.setButtonText (proc.recorder.isRecording() ? "Stop rec" : "Rec 16ch");

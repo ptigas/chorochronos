@@ -41,6 +41,15 @@ One plugin, two roles (all instances share memory inside the host process):
 
 Recording and the speaker-pair outputs always carry the speaker feeds.
 
+## Live mixer link (fader, mute, solo, meters)
+
+Sources normally swallow their track's audio, so Live's faders and meters do nothing. The `live/Chorochronos` control-surface script links them:
+
+1. Copy `live/Chorochronos` to `~/Music/Ableton/User Library/Remote Scripts/` (Windows: `Documents\Ableton\User Library\Remote Scripts\`) and restart Live.
+2. Settings > Link, Tempo & MIDI > Control Surface: **Chorochronos** (no MIDI ports needed).
+
+The script finds every track with ARS Spatial in the Source role, sets its output to **Sends Only** and sends its fader, mute and solo (group tracks included) to the Room over OSC (`/ars/mix <track name> <dB> <audible>`, UDP 9000). The Room applies them to that source, and each track's meter shows the source's level. The Room status shows LIVE MIXER LINK ON. If the script stops, the link times out after 3 s and Sources go back to swallowing their audio.
+
 ## Headphone rendering
 
 For every loudspeaker (and its 6 first-order wall/floor/ceiling reflections, image-source model):

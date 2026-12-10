@@ -19,6 +19,9 @@ struct SourceSlot
 
     std::atomic<float> x { 0 }, y { 0 }, spread { 0.8f }, rolloff { 6.0f }, gain { 1.0f }, level { 0 };
     std::atomic<uint32_t> colour { 0xffff7a5a };
+    // Live mixer link: the track's fader (linear, 0 when muted / not soloed), last update time
+    std::atomic<float> mix { 1.0f };
+    std::atomic<double> mixTime { 0.0 };
     juce::String name;                         // guarded by Registry::mutex
     juce::AudioProcessor* owner = nullptr;     // guarded by Registry::mutex
 };
@@ -47,6 +50,8 @@ struct Registry
     std::atomic<float> lx { 0 }, ly { 0 }, lyaw { 0 }, lfocus { 0 };
     std::atomic<float> dlaw { 6 }, dref { 2 }, dcurve { 1 };
     std::atomic<bool> direct { false };
+    std::atomic<double> mixLinkTime { 0.0 };   // last /ars/mix message (Live control-surface script)
+    bool mixLinkActive() const { return juce::Time::getMillisecondCounterHiRes() - mixLinkTime.load() < 3000.0; }
     std::atomic<float> speakerLevel[64] {};
 
 private:

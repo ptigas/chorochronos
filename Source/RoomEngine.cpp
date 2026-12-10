@@ -372,6 +372,16 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
         ++nSources;
         pullSource (sIdx, tmp.data(), n);
         for (int t = 0; t < n; ++t) if (! std::isfinite (tmp[(size_t) t])) tmp[(size_t) t] = 0.0f;
+        {
+            // Live mixer link: track fader / mute / solo (ramped). Without the link (or stale) = unity.
+            const double now = juce::Time::getMillisecondCounterHiRes();
+            const float target = now - s.mixTime.load() < 3000.0 ? s.mix.load() : 1.0f;
+            auto& stm = src[sIdx];
+            const float m0 = stm.prevMix, dm = (target - m0) / (float) n;
+            if (m0 != 1.0f || target != 1.0f)
+                for (int t = 0; t < n; ++t) tmp[(size_t) t] *= m0 + dm * (float) (t + 1);
+            stm.prevMix = target;
+        }
         float e = 0;
         for (int t = 0; t < n; ++t) e += tmp[(size_t) t] * tmp[(size_t) t];
         s.level.store (std::sqrt (e / (float) n));

@@ -105,6 +105,7 @@ private:
         bool fresh = true;
         std::vector<float> dline;   // direct monitoring: the source's own (gain-applied) signal
         int silentBlocks = 1 << 20;
+        float prevMix = 1.0f;
     };
 
     void pullSource (int slot, float* dst, int n);

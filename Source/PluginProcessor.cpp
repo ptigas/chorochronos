@@ -218,12 +218,12 @@ void ARSProcessor::timerCallback()
     }
 
     // head tracker: listen on UDP 9000 while this is the Room and tracking is on
-    const bool wantOsc = room && apvts.getRawParameterValue ("track")->load() > 0.5f;
+    const bool wantOsc = room;   // OSC: head tracking (/ypr) and the Live mixer link (/ars/mix)
     if (wantOsc && oscPort < 0) oscPort = osc.connect (9000) ? 9000 : 0;
     if (! wantOsc && oscPort >= 0) { osc.disconnect(); oscPort = -1; }
 
     // phone head tracker server (only on the active Room)
-    const bool wantPhone = wantOsc && isActiveRoom();
+    const bool wantPhone = room && apvts.getRawParameterValue ("track")->load() > 0.5f && isActiveRoom();
     if (wantPhone && ! phone.isRunning() && juce::Time::getMillisecondCounterHiRes() > phoneRetryAt)
     {
         auto g = guard;
@@ -264,6 +264,21 @@ void ARSProcessor::oscMessageReceived (const juce::OSCMessage& m)
 {
     auto f = [&] (int i) { return i < m.size() && m[i].isFloat32() ? m[i].getFloat32() : (i < m.size() && m[i].isInt32() ? (float) m[i].getInt32() : 0.0f); };
     const auto a = m.getAddressPattern().toString();
+    if (a == "/ars/mix" && m.size() >= 3 && m[0].isString())
+    {
+        // from the Chorochronos Live control-surface script: track name, fader dB, audible (mute/solo)
+        const auto name = m[0].getString();
+        const float db = f (1);
+        const bool audible = f (2) > 0.5f;
+        const float g = audible && db > -69.0f ? juce::Decibels::decibelsToGain (db) : 0.0f;
+        auto& reg = Registry::get();
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        reg.mixLinkTime.store (now);
+        std::lock_guard<std::mutex> lk (reg.mutex);
+        for (auto& s : reg.slots)
+            if (s.active.load() != 0 && s.name == name) { s.mix.store (g); s.mixTime.store (now); }
+        return;
+    }
     if (a.endsWith ("/ypr") && m.size() >= 3) { trkYaw.store (f (0)); trkPitch.store (f (1)); trkRoll.store (f (2)); }
     else if (a.endsWith ("/yaw")) trkYaw.store (f (0));
     else if (a.endsWith ("/pitch")) trkPitch.store (f (0));
@@ -381,7 +396,7 @@ void ARSProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
             for (int t = 0; t < n; ++t) S.ring[(w + t) & (SourceSlot::kRing - 1)] = 0.5f * (L[t] + R[t]);
             S.writePos.store (w + n, std::memory_order_release);
         }
-        buffer.clear();   // heard through the Room on the Master
+        if (! reg.mixLinkActive()) buffer.clear();   // heard through the Room; with the Live link the track meter shows it (track output = Sends Only)
         return;
     }
 
@@ -530,6 +545,7 @@ juce::String ARSProcessor::statusText() const
     else if (oscPort == 0) s << "Head tracker: UDP port 9000 is busy\n";
     if (phone.isRunning()) s << "Phone: " << phone.url() << "\n";
     else if (phoneErr.isNotEmpty()) s << "Phone server: " << phoneErr << "\n";
+    s << "Live mixer link: " << (Registry::get().mixLinkActive() ? "active" : "off (enable the Chorochronos control surface in Live)") << "\n";
     s << "Layout: " << (layout ? layout->name : juce::String()) << "\n";
     s << "DSP load " << juce::String (engine.cpuLoad() * 100.0f, 0) << "%";
     return s;

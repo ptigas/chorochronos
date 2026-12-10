@@ -52,6 +52,7 @@ public:
     void recentreTracker();
     void walk (float fwd, float right, float dt);   // message thread
     void tickForTesting() { timerCallback(); }
+    void oscForTesting (const juce::OSCMessage& m) { oscMessageReceived (m); }
     void takeOverRoom();
     juce::String phoneUrl() const { return phone.isRunning() ? phone.url() : juce::String(); }
     juce::String phoneError() const { return phoneErr; }

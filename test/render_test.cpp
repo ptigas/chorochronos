@@ -51,7 +51,7 @@ int main (int argc, char** argv)
             if (! room.recorder.start (t, fs, 16, split)) { std::printf ("start failed\n"); return 1; }
             for (int blk = 0; blk < (int) (2 * fs / B); ++blk)
             {
-                for (int i = 0; i < B; ++i) { const float v = (rnd.nextFloat() * 2 - 1) * 0.3f; sb.setSample (0, i, v); sb.setSample (1, i, v); }
+                for (int i = 0; i < B; ++i) { const float v = (rnd.nextFloat() * 2 - 1) * 0.05f; sb.setSample (0, i, v); sb.setSample (1, i, v); }
                 src.processBlock (sb, midi);
                 rb.clear();
                 room.processBlock (rb, midi);
@@ -130,6 +130,48 @@ int main (int argc, char** argv)
         juce::Thread::sleep ((int) (atof (secs) * 1000));
         server.stop();
         std::printf ("stopped; ypr=%d moves=%d\n", ypr.load(), moves.load());
+        return 0;
+    }
+    if (std::getenv ("ARS_MIXTEST"))   // Live mixer link: 0 dB, then -12 dB, then muted, then link lost
+    {
+        const double fs = 48000.0; const int B = 512;
+        ARSProcessor src, room;
+        setP (room, "role", 1.0f);
+        room.syncRole(); src.syncRole();
+        src.prepareToPlay (fs, B); room.prepareToPlay (fs, B);
+        if (! room.waitForModel (60000)) { std::printf ("model not ready\n"); return 1; }
+        juce::AudioProcessor::TrackProperties tp; tp.name = juce::String ("Bongo");
+        src.updateTrackProperties (tp);
+        src.tickForTesting();
+        juce::AudioBuffer<float> sb (2, B), rb (2, B);
+        juce::MidiBuffer midi; juce::Random rnd (1);
+        auto send = [&] (float db, int audible)
+        {
+            juce::OSCMessage m ("/ars/mix", juce::String ("Bongo"), db, audible);
+            room.oscForTesting (m);
+        };
+        const char* phase[] = { "no link", "0 dB", "-12 dB", "muted", "link lost (>3 s)" };
+        for (int ph = 0; ph < 5; ++ph)
+        {
+            double e = 0, ein = 0, eout = 0; int cnt = 0;
+            if (ph == 4) juce::Thread::sleep (3200);   // the link times out on wall-clock time
+            const int blocks = (int) (fs / B);
+            for (int k = 0; k < blocks; ++k)
+            {
+                if (ph == 1) send (0.0f, 1);
+                if (ph == 2) send (-12.0f, 1);
+                if (ph == 3) send (-12.0f, 0);
+                for (int t = 0; t < B; ++t) { float w = (rnd.nextFloat() * 2 - 1) * 0.05f; sb.setSample (0, t, w); sb.setSample (1, t, w); }
+                for (int t = 0; t < B; ++t) ein += sb.getSample (0, t) * sb.getSample (0, t);
+                rb.clear();
+                src.processBlock (sb, midi);
+                for (int t = 0; t < B; ++t) eout += sb.getSample (0, t) * sb.getSample (0, t);
+                room.processBlock (rb, midi);
+                if (k > blocks / 2) { for (int t = 0; t < B; ++t) e += rb.getSample (0, t) * rb.getSample (0, t); cnt += B; }
+            }
+            std::printf ("%-18s room %6.1f dB   source track out %6.1f dB (in %6.1f)\n", phase[ph],
+                         10 * std::log10 (e / juce::jmax (1, cnt) + 1e-12), 10 * std::log10 (eout / (blocks * B) + 1e-12), 10 * std::log10 (ein / (blocks * B) + 1e-12));
+        }
         return 0;
     }
     const double fs = std::getenv ("ARS_FS") ? atof (std::getenv ("ARS_FS")) : 48000.0;
