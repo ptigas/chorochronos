@@ -173,6 +173,44 @@ int main (int argc, char** argv)
                      L.xMin, L.xMax, L.yMin, L.yMax, L.ceiling, (int) L.seats.size(), L.speakers.empty() ? 0.0f : L.speakers[0].hpHz);
         return 0;
     }
+    if (auto* st = std::getenv ("ARS_STATETEST"))   // "<plugin.vst3>|<hex state file>": load a saved VST3 component state into a plugin
+    {
+        const juce::String arg (st);
+        juce::VST3PluginFormat fmt;
+        juce::OwnedArray<juce::PluginDescription> found;
+        fmt.findAllTypesForFile (found, arg.upToFirstOccurrenceOf ("|", false, false));
+        juce::String err;
+        auto inst = found.isEmpty() ? nullptr : fmt.createInstanceFromDescription (*found[0], 48000.0, 512, err);
+        if (inst == nullptr) { std::printf ("load failed %s\n", err.toRawUTF8()); return 1; }
+        juce::MemoryBlock comp;
+        comp.loadFromHexString (juce::File (arg.fromFirstOccurrenceOf ("|", false, false)).loadFileAsString());
+        juce::XmlElement x ("VST3PluginState");
+        x.createNewChildElement ("IComponent")->addTextElement (comp.toBase64Encoding());
+        juce::MemoryBlock wrapped;
+        juce::AudioProcessor::copyXmlToBinary (x, wrapped);
+        inst->setStateInformation (wrapped.getData(), (int) wrapped.getSize());
+        for (int k = 0; k < 20; ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+        for (auto* prm : inst->getParameters())
+        {
+            const auto nm = prm->getName (40);
+            if (nm == "Source X" || nm == "Source Y" || nm == "Script Motion" || nm == "Source Rolloff" || nm == "Source Height")
+                std::printf ("%s = %s\n", nm.toRawUTF8(), prm->getCurrentValueAsText().toRawUTF8());
+        }
+        juce::MemoryBlock out;
+        inst->getStateInformation (out);
+        juce::String txt;
+        if (auto xo = juce::AudioProcessor::getXmlFromBinary (out.getData(), (int) out.getSize()))
+            if (auto* ic = xo->getChildByName ("IComponent"))
+            {
+                juce::MemoryBlock raw;
+                raw.fromBase64Encoding (ic->getAllSubText());
+                txt = juce::String::fromUTF8 (static_cast<const char*> (raw.getData()), (int) raw.getSize());
+                if (auto* dump = std::getenv ("ARS_STATEDUMP")) juce::File (dump).replaceWithData (raw.getData(), raw.getSize());
+            }
+        auto codeAt = txt.indexOf ("function pos");
+        std::printf ("script kept: %s\n", codeAt >= 0 ? txt.substring (codeAt, txt.indexOf (codeAt, "glide") + 60).replace ("&#10;", " ").toRawUTF8() : "NO");
+        return 0;
+    }
     if (auto* dir = std::getenv ("ARS_HOSTTEST"))   // load the built plugin binaries like a host: does audio cross between them?
     {
         juce::VST3PluginFormat fmt;
