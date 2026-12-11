@@ -64,6 +64,9 @@
   #ringForm.open { display: block; }
   #ringForm .row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 8px; }
   #ringForm label { display: block; color: var(--dim); font-size: 10px; letter-spacing: 0.1em; margin-bottom: 3px; text-transform: uppercase; }
+  .aimRow { display: flex; gap: 8px; }
+  .aimRow .btn { flex: 1; }
+  input.num:disabled { color: var(--dim); border-style: dashed; }
   .note { color: var(--dim); font-size: 11px; letter-spacing: 0.05em; line-height: 1.5; margin-top: 10px; }
   #toast { position: fixed; left: 50%; top: 76px; transform: translateX(-50%); border: 1px solid var(--dim); background: var(--bg); padding: 8px 16px; letter-spacing: 0.12em; font-size: 11px; text-transform: uppercase; display: none; z-index: 10; }
   #toast.err { border-color: var(--acc); color: var(--acc); }
@@ -92,8 +95,11 @@
 </header>
 <main>
   <div id="view">
-    <div id="hint">Orbit: drag · Pan: right-drag · Zoom: scroll · Click a speaker, drag its arrows · Shift: free move</div>
+    <div id="hint">Drag: orbit · Right-drag: pan · Scroll: zoom · Click a speaker · W move · E rotate</div>
     <div id="views">
+      <button class="btn small on" data-mode="translate" title="Move (W)">Move</button>
+      <button class="btn small" data-mode="rotate" title="Rotate (E)">Rotate</button>
+      <span style="width:14px"></span>
       <button class="btn small on" data-view="3d">3D</button>
       <button class="btn small" data-view="top">Top</button>
       <button class="btn small" data-view="front">Front</button>
@@ -140,6 +146,18 @@
       <button class="btn small acc" id="ringAdd">Add ring</button>
       <button class="btn small" id="ringCancel">Cancel</button>
       <div class="note">Angles clockwise from the front. 0° puts the first speaker straight ahead, 22.5° (for 8) gives a pair either side of the front.</div>
+    </div>
+    <div id="selBox" style="display:none">
+      <div class="sec" id="selTitle">Speaker</div>
+      <div class="aimRow">
+        <button class="btn small" id="aimAuto" title="Point at the listener's head">Aim at listener</button>
+        <button class="btn small" id="aimManual" title="Set the direction yourself">Manual</button>
+      </div>
+      <div class="grid2" style="margin-top:10px">
+        <label title="Direction the speaker faces: 0 = towards the stage, 90 = right, 180 = towards the back">Yaw °</label><input class="num" id="aimYaw" type="number" step="5">
+        <label title="+ = tilted up, - = tilted down">Pitch °</label><input class="num" id="aimPitch" type="number" step="5" min="-90" max="90">
+      </div>
+      <div class="note" id="aimNote"></div>
     </div>
     <div class="note">Mirror L/R: with a speaker selected, adds its mirror image; with none, mirrors every left-hand speaker that has no partner.</div>
 

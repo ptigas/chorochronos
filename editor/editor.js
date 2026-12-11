@@ -30,7 +30,7 @@ function normalise(src) {
   const o = JSON.parse(JSON.stringify(src));
   if (!Array.isArray(o.speakers) || o.speakers.length === 0) throw new Error('no "speakers" array');
   const s = Number(o.scale ?? 1) || 1;
-  o.speakers = o.speakers.map((k, i) => ({ ...k, ch: Number(k.ch ?? i + 1), x: r2(Number(k.x ?? 0) * s), y: r2(Number(k.y ?? 0) * s), z: r2(Number(k.z ?? 1.8)), model: k.model ?? '' }));
+  o.speakers = o.speakers.map((k, i) => ({ ...k, ...(k.yaw != null ? { yaw: Number(k.yaw) } : {}), ...(k.pitch != null ? { pitch: Number(k.pitch) } : {}), ch: Number(k.ch ?? i + 1), x: r2(Number(k.x ?? 0) * s), y: r2(Number(k.y ?? 0) * s), z: r2(Number(k.z ?? 1.8)), model: k.model ?? '' }));
   o.room = { ...(o.room || {}) };
   for (const key of ['x_min', 'x_max', 'y_min', 'y_max']) if (o.room[key] != null) o.room[key] = r2(Number(o.room[key]) * s);
   const xs = o.speakers.map(k => k.x), ys = o.speakers.map(k => k.y);
@@ -85,12 +85,45 @@ const gizmo = new TransformControls(persp, renderer.domElement);
 gizmo.setSize(0.8);
 gizmo.addEventListener('dragging-changed', (e) => {
   orbit.enabled = !e.value;
+  if (!e.value && gizmoMode === 'rotate' && sel >= 0) updateSpeaker(sel);   // drop any roll the ring added
   if (e.value) dragStart = snapshot();
   else if (dragStart !== null && dragStart !== snapshot()) { undoStack.push(dragStart); redoStack.length = 0; persist(); }
 });
 let dragStart = null;
+let gizmoMode = 'translate';
+function attachGizmo() {
+  if (sel < 0 || !spkGroup.children[sel]) { gizmo.detach(); return; }
+  const g = spkGroup.children[sel];
+  gizmo.setMode(gizmoMode);
+  gizmo.setSpace(gizmoMode === 'rotate' ? 'local' : 'world');
+  gizmo.attach(gizmoMode === 'rotate' ? g.getObjectByName('face') : g);
+  applyAxisVisibility();
+}
+function applyAxisVisibility() {
+  if (gizmoMode === 'rotate') { gizmo.showX = true; gizmo.showY = true; gizmo.showZ = false; return; }   // yaw + pitch, no roll
+  if (viewMode === 'top') { gizmo.showY = false; gizmo.showX = gizmo.showZ = true; }
+  else if (viewMode === 'front') { gizmo.showZ = false; gizmo.showX = gizmo.showY = true; }
+  else if (viewMode === 'side') { gizmo.showX = false; gizmo.showY = gizmo.showZ = true; }
+  else gizmo.showX = gizmo.showY = gizmo.showZ = true;
+}
+function setGizmoMode(m) {
+  gizmoMode = m;
+  for (const b of document.querySelectorAll('#views [data-mode]')) b.classList.toggle('on', b.dataset.mode === m);
+  attachGizmo();
+}
 gizmo.addEventListener('objectChange', () => {
   if (sel < 0) return;
+  if (gizmoMode === 'rotate') {
+    const face = gizmo.object, v = new THREE.Vector3(0, 0, 1).applyQuaternion(face.quaternion);
+    const k = L.speakers[sel], prev = aimOf(k);
+    const yaw = r1(((Math.atan2(v.x, -v.z) * 180 / Math.PI) + 360) % 360), pitch = r1(Math.asin(THREE.MathUtils.clamp(v.y, -1, 1)) * 180 / Math.PI);
+    // the yaw ring only turns, the pitch ring only tilts
+    k.yaw = gizmo.axis === 'X' ? r1(prev.yaw) : yaw;
+    k.pitch = gizmo.axis === 'Y' ? r1(prev.pitch) : pitch;
+    face.rotation.set(THREE.MathUtils.degToRad(-k.pitch), Math.PI - THREE.MathUtils.degToRad(k.yaw), 0, 'YXZ');
+    fillSel(); updateStatus();
+    return;
+  }
   const g = gizmo.object;
   if (g.position.y < 0) g.position.y = 0;
   if (g.position.y > L.room.ceiling) g.position.y = L.room.ceiling;
@@ -105,6 +138,16 @@ scene.add(gizmo.getHelper());
 const roomGroup = new THREE.Group(), spkGroup = new THREE.Group(), seatGroup = new THREE.Group();
 scene.add(roomGroup, spkGroup, seatGroup);
 const T = (x, y, z) => new THREE.Vector3(x, z, -y);
+
+// Speaker aim. yaw: compass direction it faces (0 = towards the stage, clockwise, degrees); pitch: + = up.
+// Speakers without yaw/pitch in the layout point at the listener's head (auto).
+const isManual = (k) => k.yaw != null || k.pitch != null;
+function autoAim(k) {
+  const dx = -k.x, dy = -k.y, dz = L.ear_height - k.z, h = Math.hypot(dx, dy);
+  return { yaw: h < 1e-6 ? 0 : ((Math.atan2(dx, dy) * 180 / Math.PI) + 360) % 360, pitch: Math.atan2(dz, Math.max(h, 1e-6)) * 180 / Math.PI };
+}
+const aimOf = (k) => isManual(k) ? { yaw: Number(k.yaw ?? autoAim(k).yaw), pitch: Number(k.pitch ?? 0) } : autoAim(k);
+const r1 = (v) => Math.round(v * 10) / 10;
 
 function lines(points, color, opacity = 1) {
   const g = new THREE.BufferGeometry().setFromPoints(points);
@@ -191,11 +234,10 @@ function updateSpeaker(i) {
   const k = L.speakers[i];
   if (gizmo.object !== g || !gizmo.dragging) g.position.copy(T(k.x, k.y, k.z));
   const face = g.getObjectByName('face');
-  // aim the cabinet at the listener's head
-  const target = T(0, 0, L.ear_height);
-  const dir = target.clone().sub(g.position);
-  dir.y = 0;
-  face.rotation.set(0, dir.lengthSq() > 1e-6 ? Math.atan2(dir.x, dir.z) : 0, 0);
+  if (!(gizmo.object === face && gizmo.dragging)) {
+    const a = aimOf(k);   // three.js: face +Z is the front; layout yaw az -> rotation.y = pi - az
+    face.rotation.set(THREE.MathUtils.degToRad(-a.pitch), Math.PI - THREE.MathUtils.degToRad(a.yaw), 0, 'YXZ');
+  }
   const stem = g.getObjectByName('stem');
   stem.geometry.setFromPoints([new THREE.Vector3(0, -0.18, 0), new THREE.Vector3(0, -k.z, 0)]);
   g.getObjectByName('dot').position.y = -k.z + 0.004;
@@ -249,12 +291,9 @@ function setView(mode) {
   orbit.object = camera;
   gizmo.camera = camera;
   orbit.enableRotate = mode === '3d';
-  for (const b of document.querySelectorAll('#views .btn')) b.classList.toggle('on', b.dataset.view === mode);
+  for (const b of document.querySelectorAll('#views [data-view]')) b.classList.toggle('on', b.dataset.view === mode);
   $('inset').style.display = $('insetLabel').style.display = mode === '3d' ? '' : 'none';
-  if (mode === 'top') gizmo.showY = false, gizmo.showX = gizmo.showZ = true;
-  else if (mode === 'front') gizmo.showZ = false, gizmo.showX = gizmo.showY = true;
-  else if (mode === 'side') gizmo.showX = false, gizmo.showY = gizmo.showZ = true;
-  else gizmo.showX = gizmo.showY = gizmo.showZ = true;
+  applyAxisVisibility();
   frameAll();
 }
 
@@ -288,8 +327,9 @@ function select(i) {
   const prev = sel;
   sel = i;
   if (prev >= 0) updateSpeaker(prev);
-  if (sel >= 0) { updateSpeaker(sel); gizmo.attach(spkGroup.children[sel]); }
-  else gizmo.detach();
+  if (sel >= 0) updateSpeaker(sel);
+  attachGizmo();
+  fillSel();
   for (const tr of $('spkBody').children) tr.classList.toggle('sel', Number(tr.dataset.i) === sel);
   if (sel >= 0) $('spkBody').children[sel]?.scrollIntoView({ block: 'nearest' });
   updateStatus();
@@ -373,6 +413,42 @@ $('seatAdd').addEventListener('click', () => {
   fillSeats(); buildSeats(); drawInset(); persist();
 });
 
+function fillSel() {
+  const box = $('selBox');
+  if (sel < 0 || !L.speakers[sel]) { box.style.display = 'none'; return; }
+  box.style.display = '';
+  const k = L.speakers[sel], manual = isManual(k), a = aimOf(k);
+  $('selTitle').textContent = `Speaker ${k.ch}`;
+  $('aimAuto').classList.toggle('on', !manual);
+  $('aimManual').classList.toggle('on', manual);
+  for (const [id, v] of [['aimYaw', a.yaw], ['aimPitch', a.pitch]]) {
+    const inp = $(id);
+    inp.disabled = !manual;
+    if (document.activeElement !== inp) inp.value = r1(v);
+  }
+  $('aimNote').textContent = manual ? 'Drag the rings in Rotate mode (E) or type the angles. Yaw 0 = facing the stage, 90 = facing right.'
+                                    : 'Follows the listener: turns and tilts towards the head at ear height.';
+}
+$('aimAuto').addEventListener('click', () => { if (sel < 0) return; commit(); delete L.speakers[sel].yaw; delete L.speakers[sel].pitch; updateSpeaker(sel); fillSel(); updateStatus(); persist(); });
+$('aimManual').addEventListener('click', () => {
+  if (sel < 0) return;
+  const k = L.speakers[sel];
+  if (!isManual(k)) { commit(); const a = autoAim(k); k.yaw = r1(a.yaw); k.pitch = r1(a.pitch); persist(); }
+  updateSpeaker(sel); fillSel(); updateStatus();
+  setGizmoMode('rotate');
+});
+for (const [id, key] of [['aimYaw', 'yaw'], ['aimPitch', 'pitch']])
+  $(id).addEventListener('change', () => {
+    if (sel < 0) return;
+    let v = Number($(id).value);
+    if (!Number.isFinite(v)) return fillSel();
+    if (key === 'yaw') v = ((v % 360) + 360) % 360; else v = THREE.MathUtils.clamp(v, -90, 90);
+    commit();
+    const k = L.speakers[sel], a = aimOf(k);
+    k.yaw = r1(key === 'yaw' ? v : a.yaw); k.pitch = r1(key === 'pitch' ? v : a.pitch);
+    updateSpeaker(sel); fillSel(); updateStatus(); persist();
+  });
+
 // ------------------------------------------------------------------ editing tools
 const nextCh = () => L.speakers.reduce((m, k) => Math.max(m, k.ch), 0) + 1;
 function addSpeaker(k) { L.speakers.push({ model: '', ...k, x: r2(k.x), y: r2(k.y), z: r2(k.z), ch: k.ch ?? nextCh() }); }
@@ -412,7 +488,7 @@ $('mirrorBtn').addEventListener('click', () => {
   const fresh = todo.filter(k => Math.abs(k.x) > 0.05 && !hasPartner(k));
   if (!fresh.length) return toast('nothing to mirror');
   commit();
-  for (const k of fresh) addSpeaker({ ...k, ch: undefined, x: -k.x });
+  for (const k of fresh) addSpeaker({ ...k, ch: undefined, x: -k.x, ...(isManual(k) ? { yaw: r1((360 - aimOf(k).yaw) % 360), pitch: aimOf(k).pitch } : {}) });
   rebuildAll(); persist();
   toast(`mirrored ${fresh.length} speaker${fresh.length > 1 ? 's' : ''}`);
 });
@@ -430,6 +506,7 @@ $('snapBtn').addEventListener('click', () => {
   snap = !snap;
   $('snapBtn').classList.toggle('on', snap);
   gizmo.setTranslationSnap(snap ? 0.25 : null);
+  gizmo.setRotationSnap(snap ? THREE.MathUtils.degToRad(15) : null);
 });
 function growRoom() {
   for (const k of L.speakers) {
@@ -500,7 +577,9 @@ function updateStatus() {
     const d = Math.hypot(k.x, k.y, k.z - L.ear_height);
     const az = ((Math.atan2(k.x, k.y) * 180 / Math.PI) + 360) % 360;
     const el = Math.asin((k.z - L.ear_height) / Math.max(d, 1e-6)) * 180 / Math.PI;
+    const a = aimOf(k);
     parts.push(`speaker ${k.ch} · ${d.toFixed(2)} m from centre · azimuth ${az.toFixed(0)}° · elevation ${el.toFixed(0)}°`);
+    parts.push(isManual(k) ? `aim: yaw ${a.yaw.toFixed(0)}° · pitch ${a.pitch.toFixed(0)}°` : 'aim: at the listener');
   }
   parts.push(`${L.speakers.length} speakers · ${Object.keys(L.seats).length} seats`);
   const st = $('status');
@@ -557,14 +636,18 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') select(-1);
   else if (e.key.toLowerCase() === 'd' && sel >= 0) { commit(); const k = L.speakers[sel]; addSpeaker({ ...k, ch: undefined, x: k.x + 0.5 }); rebuildAll(); select(L.speakers.length - 1); persist(); }
   else if (e.key.toLowerCase() === 'f') frameAll();
+  else if (e.key.toLowerCase() === 'w') setGizmoMode('translate');
+  else if (e.key.toLowerCase() === 'e' || e.key.toLowerCase() === 'r') setGizmoMode('rotate');
   else if (['1', '2', '3', '4'].includes(e.key)) setView(['3d', 'top', 'front', 'side'][Number(e.key) - 1]);
 });
-for (const b of document.querySelectorAll('#views .btn')) b.addEventListener('click', () => setView(b.dataset.view));
+for (const b of document.querySelectorAll('#views [data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
+for (const b of document.querySelectorAll('#views [data-mode]')) b.addEventListener('click', () => setGizmoMode(b.dataset.mode));
 
 // ------------------------------------------------------------------ boot
 function rebuildAll() {
   fillRoom(); buildRoom(); buildSpeakers(); buildSeats(); fillSpeakers(); fillSeats();
-  if (sel >= 0 && spkGroup.children[sel]) gizmo.attach(spkGroup.children[sel]); else gizmo.detach();
+  attachGizmo();
+  fillSel();
   updateStatus();
 }
 
