@@ -96,6 +96,7 @@ set(ARS_SOURCES
     Source/PluginEditor.cpp
     Source/EditorServer.cpp
     Source/Emitter.cpp
+    Source/EmitterFx.cpp
     ${ARS_PHONE_SERVER})
 
 # One code base, three plugins:
@@ -155,6 +156,14 @@ choro_plugin(ChoroScatter "Chorochronos Scatter" "Chorochronos" "org.chorochrono
              "Granular spatial delay: grains fly out as particles into the Chorochronos room")
 choro_plugin(ChoroRing "Chorochronos Ring" "Chorochronos" "org.chorochronos.ring" Chrn Crng 3
              "Puts the sound on a ring of voices around the audience")
+choro_plugin(ChoroDrift "Chorochronos Drift" "Chorochronos" "org.chorochronos.drift" Chrn Cdrf 4
+             "Echoes that travel outward and stretch as they go")
+choro_plugin(ChoroRicochet "Chorochronos Ricochet" "Chorochronos" "org.chorochronos.ricochet" Chrn Crco 5
+             "Attacks launch balls that bounce around the room")
+choro_plugin(ChoroSwarm "Chorochronos Swarm" "Chorochronos" "org.chorochronos.swarm" Chrn Cswm 6
+             "A flock of delayed copies flying around a leader")
+choro_plugin(ChoroSpectral "Chorochronos Spectral" "Chorochronos" "org.chorochronos.spectral" Chrn Cspc 7
+             "Frequency bands placed around the room")
 choro_plugin(ARSSpatial "ARS Spatial" "ARS" "org.ars.spatial" Arsx Arsp -1
              "Legacy combined Chorochronos plugin")
 
@@ -163,7 +172,7 @@ juce_add_console_app(ARSRenderTest PRODUCT_NAME "ars_render_test")
 target_include_directories(ARSRenderTest PRIVATE ${MYSOFA_INCLUDES} third_party/qrcodegen/cpp)
 target_link_libraries(ARSRenderTest PRIVATE ${ARS_PLATFORM_LIBS} ${ARS_ZLIB_LINK})
 target_sources(ARSRenderTest PRIVATE test/render_test.cpp Source/Layout.cpp Source/Hrtf.cpp Source/HeadphoneEq.cpp Source/MotionScript.cpp Source/Updater.cpp ${ARS_PHONE_SERVER} third_party/qrcodegen/cpp/qrcodegen.cpp Source/Registry.cpp
-    Source/RoomEngine.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/EditorServer.cpp Source/Emitter.cpp)
+    Source/RoomEngine.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/EditorServer.cpp Source/Emitter.cpp Source/EmitterFx.cpp)
 target_compile_definitions(ARSRenderTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="Chorochronos" CHORO_ROLE=-1 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 ARS_VERSION="${PROJECT_VERSION}")
 target_link_libraries(ARSRenderTest PRIVATE ARSData mysofa-static juce::juce_osc juce::juce_javascript juce::juce_cryptography juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags)

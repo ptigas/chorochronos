@@ -2,6 +2,7 @@
 #include "RoomEngine.h"
 #include "Theme.h"
 #include <cmath>
+#include <map>
 
 using APVTS = juce::AudioProcessorValueTreeState;
 using namespace theme;
@@ -32,8 +33,9 @@ APVTS::ParameterLayout EmitterProcessor::createParams (Kind k)
     auto dB = AudioParameterFloatAttributes{}.withLabel ("dB");
     const bool sc = k == Kind::scatter;
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "x", 1 }, sc ? "Origin X" : "Centre X", NormalisableRange<float> (-12.f, 12.f, 0.01f), 0.f, metres));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "y", 1 }, sc ? "Origin Y" : "Centre Y", NormalisableRange<float> (-12.f, 12.f, 0.01f), sc ? 3.f : 0.f, metres));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "z", 1 }, "Height", NormalisableRange<float> (0.f, 8.f, 0.01f), sc ? 1.5f : 1.8f, metres));
+    const bool centred = k == Kind::ring || k == Kind::spectral || k == Kind::swarm;
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "y", 1 }, sc ? "Origin Y" : "Centre Y", NormalisableRange<float> (-12.f, 12.f, 0.01f), centred ? 0.f : 3.f, metres));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "z", 1 }, "Height", NormalisableRange<float> (0.f, 8.f, 0.01f), k == Kind::ring || k == Kind::spectral ? 1.8f : 1.5f, metres));
     if (sc)
     {
         l.add (std::make_unique<AudioParameterFloat> (ParameterID { "density", 1 }, "Density", NormalisableRange<float> (0.5f, 150.f, 0.1f, 0.4f), 20.f,
@@ -51,6 +53,72 @@ APVTS::ParameterLayout EmitterProcessor::createParams (Kind k)
                                                       AudioParameterFloatAttributes{}.withLabel ("st")));
         l.add (std::make_unique<AudioParameterInt> (ParameterID { "voices", 1 }, "Voices", 4, kMaxVoices, 16));
     }
+    else if (k == Kind::drift)
+    {
+        auto pct = AudioParameterFloatAttributes{};
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "time", 1 }, "Time", NormalisableRange<float> (0.02f, 3.f, 0.001f, 0.5f), 0.4f,
+                                                      AudioParameterFloatAttributes{}.withLabel ("s")));
+        l.add (std::make_unique<AudioParameterChoice> (ParameterID { "sync", 1 }, "Sync", StringArray { "Off", "1/16", "1/8", "1/8 dotted", "1/4", "1/4 dotted", "1/2", "1 bar" }, 0));
+        l.add (std::make_unique<AudioParameterInt> (ParameterID { "voices", 1 }, "Repeats", 1, 16, 8));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "decay", 1 }, "Decay", NormalisableRange<float> (-24.f, 0.f, 0.1f), -2.5f,
+                                                      AudioParameterFloatAttributes{}.withLabel ("dB/rep")));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "speed", 1 }, "Outward Speed", NormalisableRange<float> (0.f, 20.f, 0.01f, 0.5f), 3.f,
+                                                      AudioParameterFloatAttributes{}.withLabel ("m/s")));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "direction", 1 }, "Direction", NormalisableRange<float> (-180.f, 180.f, 0.1f), 0.f,
+                                                      AudioParameterFloatAttributes{}.withLabel (juce::String::fromUTF8 ("\xc2\xb0"))));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "spiral", 1 }, "Spiral", NormalisableRange<float> (-180.f, 180.f, 0.1f), 30.f,
+                                                      AudioParameterFloatAttributes{}.withLabel (juce::String::fromUTF8 ("\xc2\xb0/rep"))));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "stretch", 1 }, "Stretch", NormalisableRange<float> (1.f, 2.f, 0.01f), 1.25f,
+                                                      AudioParameterFloatAttributes{}.withLabel ("x/rep")));
+        l.add (std::make_unique<AudioParameterBool> (ParameterID { "tape", 1 }, "Tape (pitch falls)", false));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "darken", 1 }, "Darken", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.4f, pct));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "widen", 1 }, "Widen", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.3f, pct));
+    }
+    else if (k == Kind::ricochet)
+    {
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "sens", 1 }, "Sensitivity", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.5f));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "speed", 1 }, "Ball Speed", NormalisableRange<float> (0.f, 25.f, 0.01f, 0.5f), 6.f,
+                                                      AudioParameterFloatAttributes{}.withLabel ("m/s")));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "direction", 1 }, "Direction", NormalisableRange<float> (-180.f, 180.f, 0.1f), 0.f,
+                                                      AudioParameterFloatAttributes{}.withLabel (juce::String::fromUTF8 ("\xc2\xb0"))));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "jitter", 1 }, "Angle Jitter", NormalisableRange<float> (0.f, 180.f, 0.1f), 70.f,
+                                                      AudioParameterFloatAttributes{}.withLabel (juce::String::fromUTF8 ("\xc2\xb0"))));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "bounce", 1 }, "First Bounce", NormalisableRange<float> (0.05f, 2.f, 0.001f, 0.5f), 0.45f,
+                                                      AudioParameterFloatAttributes{}.withLabel ("s")));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "restitution", 1 }, "Restitution", NormalisableRange<float> (0.3f, 0.95f, 0.01f), 0.75f));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "hitlen", 1 }, "Hit Length", NormalisableRange<float> (15.f, 600.f, 1.f, 0.5f), 120.f,
+                                                      AudioParameterFloatAttributes{}.withLabel ("ms")));
+        l.add (std::make_unique<AudioParameterInt> (ParameterID { "voices", 1 }, "Balls", 1, 16, 6));
+    }
+    else if (k == Kind::swarm)
+    {
+        l.add (std::make_unique<AudioParameterInt> (ParameterID { "voices", 1 }, "Birds", 4, kMaxVoices, 12));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "speed", 1 }, "Max Speed", NormalisableRange<float> (0.2f, 15.f, 0.01f, 0.5f), 2.5f,
+                                                      AudioParameterFloatAttributes{}.withLabel ("m/s")));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "cohesion", 1 }, "Cohesion", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.5f));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "separation", 1 }, "Separation", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.5f));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "alignment", 1 }, "Alignment", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.5f));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "wander", 1 }, "Wander", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.4f));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "leader", 1 }, "Leader Pull", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.4f));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "delays", 1 }, "Delay Spread", NormalisableRange<float> (0.f, 300.f, 0.1f, 0.5f), 60.f,
+                                                      AudioParameterFloatAttributes{}.withLabel ("ms")));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "height", 1 }, "Vertical", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.2f));
+    }
+    else if (k == Kind::spectral)
+    {
+        l.add (std::make_unique<AudioParameterInt> (ParameterID { "voices", 1 }, "Bands", 3, 16, 8));
+        l.add (std::make_unique<AudioParameterChoice> (ParameterID { "layout", 1 }, "Layout", StringArray { "Ring", "Line" }, 0));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "radius", 1 }, "Radius / Length", NormalisableRange<float> (0.f, 16.f, 0.01f, 0.6f), 5.f, metres));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "rotate", 1 }, "Rotate", NormalisableRange<float> (-360.f, 360.f, 0.1f), 0.f,
+                                                      AudioParameterFloatAttributes{}.withLabel (juce::String::fromUTF8 ("\xc2\xb0/s"))));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "angle", 1 }, "Angle", NormalisableRange<float> (-180.f, 180.f, 0.1f), 0.f,
+                                                      AudioParameterFloatAttributes{}.withLabel (juce::String::fromUTF8 ("\xc2\xb0"))));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "lo", 1 }, "Low Edge", NormalisableRange<float> (20.f, 2000.f, 1.f, 0.4f), 80.f,
+                                                      AudioParameterFloatAttributes{}.withLabel ("Hz")));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "hi", 1 }, "High Edge", NormalisableRange<float> (1000.f, 20000.f, 1.f, 0.4f), 12000.f,
+                                                      AudioParameterFloatAttributes{}.withLabel ("Hz")));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "lift", 1 }, "Lift Highs", NormalisableRange<float> (0.f, 4.f, 0.01f), 0.f, metres));
+    }
     else
     {
         l.add (std::make_unique<AudioParameterFloat> (ParameterID { "radius", 1 }, "Radius", NormalisableRange<float> (0.f, 16.f, 0.01f, 0.6f), 4.f, metres));
@@ -59,12 +127,28 @@ APVTS::ParameterLayout EmitterProcessor::createParams (Kind k)
         l.add (std::make_unique<AudioParameterFloat> (ParameterID { "diffuse", 1 }, "Diffusion", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.7f));
         l.add (std::make_unique<AudioParameterInt> (ParameterID { "voices", 1 }, "Voices", 3, 16, 8));
     }
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "spread", 1 }, "Voice Spread", NormalisableRange<float> (0.1f, 6.f, 0.01f, 0.5f), sc ? 0.3f : 0.8f, metres));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "spread", 1 }, "Voice Spread", NormalisableRange<float> (0.1f, 6.f, 0.01f, 0.5f),
+                                                  sc || k == Kind::ricochet ? 0.3f : k == Kind::swarm ? 0.5f : 0.8f, metres));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "rolloff", 1 }, "Rolloff", NormalisableRange<float> (1.f, 48.f, 0.1f, 0.6f), 24.f, dB));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "gain", 1 }, "Gain", NormalisableRange<float> (-60.f, 12.f, 0.1f), 0.f, dB));
     // 1 = cancel the Room's distance law for these voices (the image moves, the level stays)
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "keep", 1 }, "Keep Level", NormalisableRange<float> (0.f, 1.f, 0.01f), sc ? 0.f : 1.f));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "keep", 1 }, "Keep Level", NormalisableRange<float> (0.f, 1.f, 0.01f),
+                                                  k == Kind::ring || k == Kind::spectral ? 1.f : k == Kind::swarm ? 0.5f : 0.f));
     return l;
+}
+
+const char* EmitterProcessor::kindName (Kind k)
+{
+    switch (k)
+    {
+        case Kind::scatter:  return "Scatter";
+        case Kind::ring:     return "Ring";
+        case Kind::drift:    return "Drift";
+        case Kind::ricochet: return "Ricochet";
+        case Kind::swarm:    return "Swarm";
+        case Kind::spectral: return "Spectral";
+    }
+    return "";
 }
 
 EmitterProcessor::EmitterProcessor (Kind k)
@@ -104,6 +188,23 @@ void EmitterProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     ringW = 0;
     for (auto& g : grains) g = {};
     lastDiffuse = -1;
+    for (auto& e : echoes) e = {};
+    for (auto& b : balls) b = {};
+    envFast = envSlow = 0; refractory = 0;
+    boidsInit = false;
+    if (kind == Kind::spectral)
+    {
+        fft = std::make_unique<juce::dsp::FFT> (kFftOrder);
+        win.resize ((size_t) kFft);
+        for (int i = 0; i < kFft; ++i) win[(size_t) i] = std::sqrt (0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) kFft));
+        inRing.assign ((size_t) kFft, 0.0f);
+        frame.assign ((size_t) kFft * 2, 0.0f);
+        spec.assign ((size_t) kFft * 2, 0.0f);
+        for (auto& b : bandOut) b.assign ((size_t) kFft, 0.0f);
+        for (auto& b : bandBlock) b.assign ((size_t) maxBlock, 0.0f);
+        inPos = hopCount = outPos = 0;
+        setLatencySamples (kFft - 1);   // a frame's first sample comes out kFft - 1 samples after it went in
+    }
 }
 
 void EmitterProcessor::updateTrackProperties (const TrackProperties& tp)
@@ -273,6 +374,9 @@ void EmitterProcessor::renderRing (const float* in, int n)
 void EmitterProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals nd;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+            if (auto b = pos->getBpm()) bpm = juce::jlimit (20.0, 400.0, *b);
     const int total = buffer.getNumSamples();
     const int nin = getTotalNumInputChannels();
     for (int off = 0; off < total; off += maxBlock)
@@ -281,8 +385,15 @@ void EmitterProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         const float* L = buffer.getReadPointer (0) + off;
         const float* R = nin > 1 ? buffer.getReadPointer (1) + off : L;
         for (int t = 0; t < n; ++t) mono[(size_t) t] = 0.5f * (L[t] + R[t]);
-        if (kind == Kind::scatter) renderScatter (mono.data(), n);
-        else renderRing (mono.data(), n);
+        switch (kind)
+        {
+            case Kind::scatter:  renderScatter (mono.data(), n); break;
+            case Kind::ring:     renderRing (mono.data(), n); break;
+            case Kind::drift:    renderDrift (mono.data(), n); break;
+            case Kind::ricochet: renderRicochet (mono.data(), n); break;
+            case Kind::swarm:    renderSwarm (mono.data(), n); break;
+            case Kind::spectral: renderSpectral (mono.data(), n); break;
+        }
     }
     // heard through the Room only (also on a return track, which can't be routed to "Sends Only")
     buffer.clear();
@@ -349,7 +460,8 @@ public:
             const bool isMine = std::find (mine.begin(), mine.end(), i) != mine.end();
             if (s.kind.load() == 1)
             {
-                if (lv < 0.05f && ! (isMine && proc.getKind() == EmitterProcessor::Kind::ring)) continue;
+                if (lv < 0.05f && ! (isMine && (proc.getKind() == EmitterProcessor::Kind::ring || proc.getKind() == EmitterProcessor::Kind::swarm
+                                                 || proc.getKind() == EmitterProcessor::Kind::spectral))) continue;
                 const float r = 1.5f + 4.0f * lv;
                 g.setColour ((isMine ? accent : dim).withAlpha (isMine ? 0.4f + 0.6f * lv : 0.5f));
                 g.fillEllipse (p.x - r, p.y - r, 2 * r, 2 * r);
@@ -362,7 +474,8 @@ public:
         }
         // origin / centre and the radius
         const auto o = toScreen (proc.apvts.getRawParameterValue ("x")->load(), proc.apvts.getRawParameterValue ("y")->load());
-        const float rad = proc.apvts.getRawParameterValue ("radius")->load() * sc;
+        auto* radP = proc.apvts.getRawParameterValue ("radius");
+        const float rad = radP != nullptr ? radP->load() * sc : 0.0f;
         g.setColour (accent);
         g.drawLine (o.x - 10, o.y, o.x + 10, o.y, 1.2f);
         g.drawLine (o.x, o.y - 10, o.x, o.y + 10, 1.2f);
@@ -374,7 +487,7 @@ public:
         }
         g.setColour (dim);
         g.setFont (font (9.5f, true, 0.12f));
-        g.drawText (proc.getKind() == EmitterProcessor::Kind::scatter ? "DRAG: ORIGIN  -  SCROLL: START RADIUS" : "DRAG: CENTRE  -  SCROLL: RADIUS",
+        g.drawText (radP == nullptr ? (proc.getKind() == EmitterProcessor::Kind::swarm ? "DRAG: LEADER" : "DRAG: ORIGIN") : proc.getKind() == EmitterProcessor::Kind::scatter ? "DRAG: ORIGIN  -  SCROLL: START RADIUS" : "DRAG: CENTRE  -  SCROLL: RADIUS",
                     getLocalBounds().removeFromBottom (20), juce::Justification::centred);
         if (! reg.hasRoom())
         {
@@ -399,7 +512,7 @@ public:
     }
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& d) override
     {
-        set ("radius", proc.apvts.getRawParameterValue ("radius")->load() + d.deltaY * 2.0f);
+        if (auto* r = proc.apvts.getRawParameterValue ("radius")) set ("radius", r->load() + d.deltaY * 2.0f);
     }
 
 private:
@@ -432,7 +545,26 @@ public:
     {
         setLookAndFeel (&look);
         addAndMakeVisible (map);
-        if (p.getKind() == EmitterProcessor::Kind::scatter)
+        using K = EmitterProcessor::Kind;
+        const auto out4 = std::pair<juce::String, std::vector<std::pair<juce::String, juce::String>>> { "OUTPUT", { { "spread", "SPREAD" }, { "rolloff", "ROLLOFF" }, { "gain", "GAIN" }, { "keep", "KEEP LEVEL" } } };
+        if (p.getKind() == K::drift)
+            groups = { { "ECHOES", { { "time", "TIME" }, { "sync", "SYNC" }, { "voices", "REPEATS" }, { "decay", "DECAY" } } },
+                       { "MOTION", { { "speed", "OUTWARD" }, { "direction", "DIRECTION" }, { "spiral", "SPIRAL" } } },
+                       { "STRETCH", { { "stretch", "STRETCH" }, { "tape", "TAPE" }, { "darken", "DARKEN" }, { "widen", "WIDEN" } } },
+                       { "ORIGIN", { { "x", "X" }, { "y", "Y" }, { "z", "HEIGHT" } } }, out4 };
+        else if (p.getKind() == K::ricochet)
+            groups = { { "LAUNCH", { { "sens", "SENSITIVITY" }, { "voices", "BALLS" }, { "speed", "SPEED" }, { "direction", "DIRECTION" }, { "jitter", "JITTER" } } },
+                       { "BOUNCE", { { "bounce", "FIRST" }, { "restitution", "RESTITUTION" }, { "hitlen", "HIT LENGTH" } } },
+                       { "ORIGIN", { { "x", "X" }, { "y", "Y" }, { "z", "HEIGHT" } } }, out4 };
+        else if (p.getKind() == K::swarm)
+            groups = { { "FLOCK", { { "voices", "BIRDS" }, { "speed", "SPEED" }, { "cohesion", "COHESION" }, { "separation", "SEPARATION" }, { "alignment", "ALIGNMENT" }, { "wander", "WANDER" } } },
+                       { "LEADER", { { "leader", "PULL" }, { "x", "X" }, { "y", "Y" }, { "z", "HEIGHT" }, { "height", "VERTICAL" } } },
+                       { "SOUND", { { "delays", "DELAYS" } } }, out4 };
+        else if (p.getKind() == K::spectral)
+            groups = { { "BANDS", { { "voices", "BANDS" }, { "lo", "LOW EDGE" }, { "hi", "HIGH EDGE" } } },
+                       { "PLACEMENT", { { "layout", "LAYOUT" }, { "radius", "RADIUS" }, { "rotate", "ROTATE" }, { "angle", "ANGLE" }, { "lift", "LIFT HIGHS" } } },
+                       { "CENTRE", { { "x", "X" }, { "y", "Y" }, { "z", "HEIGHT" } } }, out4 };
+        else if (p.getKind() == K::scatter)
             groups = { { "GRAINS", { { "density", "DENSITY" }, { "size", "SIZE" }, { "pitch", "PITCH" }, { "voices", "VOICES" } } },
                        { "TIME", { { "time", "SCATTER" }, { "feedback", "FEEDBACK" } } },
                        { "FLIGHT", { { "radius", "START R" }, { "speed", "SPEED" }, { "height", "VERTICAL" } } },
@@ -470,14 +602,21 @@ public:
         info.setFont (font (10.0f, true, 0.12f));
         info.setColour (juce::Label::textColourId, dim);
         info.setJustificationType (juce::Justification::topLeft);
-        info.setText (p.getKind() == EmitterProcessor::Kind::scatter
-                          ? "GRAINS OF THIS TRACK FLY OUT AS PARTICLES INTO THE ROOM.\nUSE IT ON A RETURN TRACK AS A SEND EFFECT, OR ON A TRACK."
-                          : "THIS TRACK ON A RING OF VOICES AROUND THE AUDIENCE.\nRADIUS 0 = ONE POINT; WIDER = TOWARDS THE PERIPHERY.",
-                      juce::dontSendNotification);
+        static const std::map<K, const char*> help {
+            { K::scatter,  "GRAINS OF THIS TRACK FLY OUT AS PARTICLES INTO THE ROOM. USE IT ON A RETURN TRACK AS A SEND EFFECT, OR ON A TRACK." },
+            { K::ring,     "THIS TRACK ON A RING OF VOICES AROUND THE AUDIENCE. RADIUS 0 = ONE POINT; WIDER = TOWARDS THE PERIPHERY." },
+            { K::drift,    "EACH REPEAT IS FURTHER OUT. STRETCH > 1 SMEARS EVERY REPEAT MORE; STRETCH 1 = A CLEAN SPATIAL DELAY. TAPE: PITCH FALLS TOO." },
+            { K::ricochet, "ATTACKS LAUNCH BALLS THAT BOUNCE OFF THE WALLS. EVERY FLOOR BOUNCE REPLAYS THE ATTACK FROM WHERE THE BALL IS." },
+            { K::swarm,    "A FLOCK OF SLIGHTLY DELAYED COPIES FLYING AROUND THE LEADER (DRAG IT ON THE MAP)." },
+            { K::spectral, "THE SOUND SPLIT INTO FREQUENCY BANDS, EACH BAND ELSEWHERE: A RING (LOW -> HIGH CLOCKWISE) OR A LINE (LOW -> HIGH)." } };
+        info.setText (help.at (p.getKind()), juce::dontSendNotification);
         addAndMakeVisible (info);
         setResizable (true, true);
-        setResizeLimits (820, 600, 1800, 1300);
-        setSize (1000, 720);
+        // tall enough for every row of this effect plus its help text
+        int need = 74 + 60 + 20;
+        for (auto& gr : groups) need += 24 + 8 + 26 * (int) gr.second.size();
+        setResizeLimits (820, juce::jmax (600, need), 1800, 1400);
+        setSize (1000, juce::jmax (720, need));
     }
     ~EmitterEditor() override { setLookAndFeel (nullptr); }
 
@@ -489,7 +628,7 @@ public:
         g.drawText ("CHOROCHRONOS", 24, 12, 300, 30, juce::Justification::centredLeft);
         g.setColour (dim);
         g.setFont (font (11.0f, true, 0.3f));
-        g.drawText (proc.getKind() == EmitterProcessor::Kind::scatter ? "SCATTER" : "RING", 330, 14, 200, 26, juce::Justification::centredLeft);
+        g.drawText (juce::String (EmitterProcessor::kindName (proc.getKind())).toUpperCase(), 330, 14, 200, 26, juce::Justification::centredLeft);
         g.drawHorizontalLine (58, 24.0f, (float) getWidth() - 24.0f);
         g.drawVerticalLine (panelX - 16, 70.0f, (float) getHeight() - 20);
         for (auto& s : sections)
@@ -543,6 +682,6 @@ juce::AudioProcessorEditor* EmitterProcessor::createEditor() { return new Emitte
 #if defined (CHORO_ROLE) && CHORO_ROLE >= 2
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new EmitterProcessor (CHORO_ROLE == 2 ? EmitterProcessor::Kind::scatter : EmitterProcessor::Kind::ring);
+    return new EmitterProcessor ((EmitterProcessor::Kind) (CHORO_ROLE - 2));   // 2 Scatter, 3 Ring, 4 Drift, 5 Ricochet, 6 Swarm, 7 Spectral
 }
 #endif

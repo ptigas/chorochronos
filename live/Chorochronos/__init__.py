@@ -18,7 +18,8 @@ import struct
 from _Framework.ControlSurface import ControlSurface
 
 HOST, PORT = "127.0.0.1", 9000
-SOURCE_NAMES = ("chorochronos source", "chorochronos scatter", "chorochronos ring")
+SOURCE_NAMES = ("chorochronos source", "chorochronos scatter", "chorochronos ring", "chorochronos drift",
+                "chorochronos ricochet", "chorochronos swarm", "chorochronos spectral")
 LEGACY_NAME = "ars spatial"   # the earlier combined plugin: a Source when its Role is Source
 
 

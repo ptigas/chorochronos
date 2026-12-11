@@ -17,12 +17,12 @@ jobs:
       - name: Configure
         run: cmake -B build -A x64
       - name: Build VST3
-        run: cmake --build build --config Release --target ChoroSource_VST3 ChoroRoom_VST3 ChoroScatter_VST3 ChoroRing_VST3 ARSSpatial_VST3 --parallel
+        run: cmake --build build --config Release --target ChoroSource_VST3 ChoroRoom_VST3 ChoroScatter_VST3 ChoroRing_VST3 ChoroDrift_VST3 ChoroRicochet_VST3 ChoroSwarm_VST3 ChoroSpectral_VST3 ARSSpatial_VST3 --parallel
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          $vst = foreach ($n in "Chorochronos Source.vst3", "Chorochronos Room.vst3", "Chorochronos Scatter.vst3", "Chorochronos Ring.vst3", "ARS Spatial.vst3") {
+          $vst = foreach ($n in "Chorochronos Source.vst3", "Chorochronos Room.vst3", "Chorochronos Scatter.vst3", "Chorochronos Ring.vst3", "Chorochronos Drift.vst3", "Chorochronos Ricochet.vst3", "Chorochronos Swarm.vst3", "Chorochronos Spectral.vst3", "ARS Spatial.vst3") {
             (Get-ChildItem -Recurse -Directory -Filter $n build | Where-Object { $_.FullName -match 'Release' } | Select-Object -First 1).FullName
           }
           Compress-Archive -Path $vst -DestinationPath "dist/chorochronos-windows-x64-vst3.zip"
@@ -41,11 +41,11 @@ jobs:
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
       - name: Build VST3 + AU
-        run: cmake --build build --target ChoroSource_VST3 ChoroSource_AU ChoroRoom_VST3 ChoroRoom_AU ChoroScatter_VST3 ChoroScatter_AU ChoroRing_VST3 ChoroRing_AU ARSSpatial_VST3 ARSSpatial_AU --parallel
+        run: cmake --build build --target ChoroSource_VST3 ChoroSource_AU ChoroRoom_VST3 ChoroRoom_AU ChoroScatter_VST3 ChoroScatter_AU ChoroRing_VST3 ChoroRing_AU ChoroDrift_VST3 ChoroDrift_AU ChoroRicochet_VST3 ChoroRicochet_AU ChoroSwarm_VST3 ChoroSwarm_AU ChoroSpectral_VST3 ChoroSpectral_AU ARSSpatial_VST3 ARSSpatial_AU --parallel
       - name: Sign (ad-hoc) and verify
         run: |
           mkdir -p stage/VST3 stage/AU
-          for t in ChoroSource:"Chorochronos Source" ChoroRoom:"Chorochronos Room" ChoroScatter:"Chorochronos Scatter" ChoroRing:"Chorochronos Ring" ARSSpatial:"ARS Spatial"; do
+          for t in ChoroSource:"Chorochronos Source" ChoroRoom:"Chorochronos Room" ChoroScatter:"Chorochronos Scatter" ChoroRing:"Chorochronos Ring" ChoroDrift:"Chorochronos Drift" ChoroRicochet:"Chorochronos Ricochet" ChoroSwarm:"Chorochronos Swarm" ChoroSpectral:"Chorochronos Spectral" ARSSpatial:"ARS Spatial"; do
             d="build/${t%%:*}_artefacts/Release"; n="${t#*:}"
             cp -R "$d/VST3/$n.vst3" stage/VST3/
             cp -R "$d/AU/$n.component" stage/AU/
@@ -84,7 +84,7 @@ jobs:
           ls -la dist
           cat > notes.md <<'NOTES'
           Unsigned builds. "Chorochronos Source" (on each track), "Chorochronos Room" (on the Master), and the spatial
-          effects "Chorochronos Scatter" and "Chorochronos Ring".
+          effects Scatter, Ring, Drift, Ricochet, Swarm and Spectral.
           "ARS Spatial" is the earlier combined plugin, included only so older Live sets keep working.
           - Windows: unzip and copy the .vst3 folders into C:\Program Files\Common Files\VST3
           - macOS: copy into ~/Library/Audio/Plug-Ins/VST3 (or Components for AU). If macOS blocks it, run

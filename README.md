@@ -138,9 +138,9 @@ shares the bus with the new plugins. Use Source / Room for new work.
 
 Recording and the speaker-pair outputs always carry the speaker feeds.
 
-## Spatial effects: Scatter and Ring
+## Spatial effects: Scatter, Ring, Drift, Ricochet, Swarm, Spectral
 
-Two more plugins feed the Room the same way as Chorochronos Source, but as many moving voices (each voice is a
+Six more plugins feed the Room the same way as Chorochronos Source, but as many moving voices (each voice is a
 point the Room renders onto the speakers, into the recording and into the headphone monitor).
 
 ![Scatter](docs/scatter.png)
@@ -161,7 +161,33 @@ further and further into the hall.
 one point in the middle; open it up and the sound moves out to the periphery. **Spin** turns the ring,
 **Diffusion** decorrelates the voices (0 = the same signal everywhere), **Height** lifts it.
 
-Both have **Keep Level**: 1 cancels the Room's distance law for their voices, so moving out changes the image
+![Drift](docs/drift.png)
+
+**Chorochronos Drift** is a delay whose repeats travel outward: repeat *k* is heard *Outward speed × k ×
+Time* metres from the origin, turned by *k × Spiral*. **Stretch** 1 is a clean spatial delay; above 1 every
+repeat is granularly time-stretched by Stretch^k (a 30 ms hit grows to ~0.3 s by the 6th repeat), so the
+echoes smear as they move out. **Tape** lets the pitch fall with the stretch. **Darken** and **Widen** make far
+repeats duller and broader. **Sync** locks Time to Live's tempo.
+
+![Ricochet](docs/ricochet.png)
+
+**Chorochronos Ricochet**: every attack (onset, **Sensitivity**) launches a ball from the origin. It rolls across
+the hall at **Ball speed**, off the walls, while bouncing on the floor: each bounce comes **Restitution** times
+sooner than the last and replays the attack (**Hit length**) from where the ball is, quieter each time.
+
+![Swarm](docs/swarm.png)
+
+**Chorochronos Swarm**: a flock (boids) of slightly delayed copies of the sound flying around a leader you drag
+on the map: **Cohesion**, **Separation**, **Alignment**, **Wander**, **Leader pull**, **Max speed**, **Delay spread**.
+
+![Spectral](docs/spectral.png)
+
+**Chorochronos Spectral** splits the sound into 3–16 frequency bands (log-spaced between **Low** and **High
+edge**) and places each band elsewhere: on a **Ring** (low → high clockwise) or a **Line**, with **Rotate**,
+**Angle** and **Lift highs** (higher bands higher up). The bands add back up to the original exactly; latency
+1023 samples (reported to the host).
+
+All of these have **Keep Level**: 1 cancels the Room's distance law for their voices, so moving out changes the image
 but not the loudness (Ring's default); 0 lets voices fade with distance like any source (Scatter's default).
 The Live mixer link works for them too (also on return tracks); their own track output is always silent.
 

@@ -94,7 +94,8 @@ juce::Array<juce::File> bundlesIn (const juce::File& dir)
     return out;
 }
 
-const char* kProducts[] = { "Chorochronos Source", "Chorochronos Room", "Chorochronos Scatter", "Chorochronos Ring" };
+const char* kProducts[] = { "Chorochronos Source", "Chorochronos Room", "Chorochronos Scatter", "Chorochronos Ring",
+                               "Chorochronos Drift", "Chorochronos Ricochet", "Chorochronos Swarm", "Chorochronos Spectral" };
 
 // is one of the plugins of this release missing next to the running one?
 bool companionsMissing()

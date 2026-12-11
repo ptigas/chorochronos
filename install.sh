@@ -5,7 +5,7 @@ if pgrep -x Live >/dev/null; then echo "Ableton Live is running - quit it first.
 cd "$(dirname "$0")/build"
 VST3=~/Library/Audio/Plug-Ins/VST3
 AU=~/Library/Audio/Plug-Ins/Components
-for t in ChoroSource:"Chorochronos Source" ChoroRoom:"Chorochronos Room" ChoroScatter:"Chorochronos Scatter" ChoroRing:"Chorochronos Ring" ARSSpatial:"ARS Spatial"; do
+for t in ChoroSource:"Chorochronos Source" ChoroRoom:"Chorochronos Room" ChoroScatter:"Chorochronos Scatter" ChoroRing:"Chorochronos Ring" ChoroDrift:"Chorochronos Drift" ChoroRicochet:"Chorochronos Ricochet" ChoroSwarm:"Chorochronos Swarm" ChoroSpectral:"Chorochronos Spectral" ARSSpatial:"ARS Spatial"; do
   dir="${t%%:*}_artefacts/Release"; name="${t#*:}"
   rm -rf "$VST3/$name.vst3" "$AU/$name.component"
   cp -R "$dir/VST3/$name.vst3" "$VST3/"
