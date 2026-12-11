@@ -11,6 +11,93 @@ Built for an acousmatic piece for a 16-loudspeaker room; the speaker layout is a
 
 ![plugins](https://img.shields.io/badge/plugins-Source%20%2F%20Room-3c78d8) ![formats](https://img.shields.io/badge/formats-AU%20%7C%20VST3-555)
 
+## Tutorial: your first spatial piece in Ableton Live
+
+### 1. Install
+
+Download the zip for your system from the [latest release](https://github.com/ptigas/chorochronos/releases/latest).
+
+- **macOS:** copy the `.vst3` bundles to `~/Library/Audio/Plug-Ins/VST3` (or the `.component` bundles to
+  `~/Library/Audio/Plug-Ins/Components` for AU). If macOS blocks them, run
+  `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Chorochronos*`.
+- **Windows:** copy the `.vst3` folders to `C:\Program Files\Common Files\VST3`.
+
+Restart Live (or rescan plugins). You get two plugins: **Chorochronos Source** and **Chorochronos Room**.
+
+### 2. Set up the session
+
+![Live setup](docs/tut_live_setup.png)
+
+1. Drop **Chorochronos Room** on the **Main** (Master) track. There is only one Room per set.
+2. Drop **Chorochronos Source** at the **end** of every track you want to place in space.
+3. Put on headphones and press play. Each Source shows up on the Room's map under its track's name.
+
+Tracks without a Source still play normally (the Room passes them through as *Dry*).
+
+### 3. Place your sounds
+
+![Source panel](docs/tut_source_panel.png)
+
+Open a Source and drag its dot on the map, or use **X** and **Y** (metres from the centre of the audience;
++Y is the front/stage). **Spread** makes the sound wider and **Rolloff** decides how tightly it sticks to the
+nearest speakers. Every control can be automated in Live, so you can draw movements in automation lanes. To
+record a gesture, arm automation and drag the dot while the song plays.
+
+### 4. Listen from a seat
+
+![Room map](docs/tut_room_map.png)
+
+The Room's map shows the speakers (red ones are playing) and **you**, the red circle. The lines show which
+speakers you hear.
+
+![Listener controls](docs/tut_listener.png)
+
+- **Seat** jumps to a preset listening position. **X / Y** moves you; **Head** turns you. You can also click or drag on the
+  map to move, and **Alt-drag** (or right-drag) to turn towards a point. Double-click a speaker to face it; the scroll wheel turns you too.
+- **Focus** narrows your hearing towards where you look.
+- Under **Perception**, **Front/Back** sets how much darker sounds behind you get. **Reflections** and
+  **Late reverb** set how much of the room you hear.
+
+### 5. Speakers or sources
+
+![Direct monitoring](docs/tut_direct.png)
+
+In **Output → Monitor**:
+- **Speakers** (default) lets you hear the loudspeaker array as the audience will.
+- **Direct** lets you hear each source from where it is, with no speakers in between (lines go straight from
+  the sources to you). It's useful for checking motion.
+
+### 6. Move sounds with code
+
+![Motion script](docs/tut_script.png)
+
+Each Source has a small JavaScript editor. Write `pos(t, beat, bpm)` and return where the sound should be.
+Press **Cmd+Enter** (Ctrl+Enter on Windows) to run it. The script follows Live's transport, so motion stays
+locked to the music. Helpers such as `orbit`, `glide` (slide between speakers) and `hop` (jump between
+speakers) cover the common cases. **Example** loads ideas to start from.
+
+### 7. Turn your head (optional)
+
+![Phone head tracking](docs/tut_phone.png)
+
+Scan the QR code with a phone on the same Wi-Fi network and tap **Start**. Accept the certificate warning once.
+Lay the phone flat on your head and the sound stays put when you turn. The arrow pad on the phone walks you
+around the room.
+
+### 8. Use Live's faders, mute and meters (optional)
+
+Copy `live/Chorochronos` into Live's *Remote Scripts* folder and choose **Chorochronos** as a Control Surface.
+Faders, mute and solo of Source tracks then act on the spatial mix, and the track meters show each source.
+See [Live mixer link](#live-mixer-link-fader-mute-solo-meters).
+
+### 9. Render for the concert
+
+![Output](docs/tut_output.png)
+
+Press **Rec 16ch** and play the piece. The Room records every speaker feed, either as one file per speaker
+(**Split files**) or as one 16-channel WAV. **Renders** opens the folder (`~/Music/Chorochronos Renders`).
+Those files are what you play back in the venue.
+
 ## How it works
 
 Two plugins that talk to each other inside the host process:

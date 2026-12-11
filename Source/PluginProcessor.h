@@ -43,6 +43,8 @@ public:
     #define CHORO_ROLE -1
    #endif
     static constexpr bool roleIsFixed() { return CHORO_ROLE >= 0; }   // Chorochronos Source / Room; -1 = legacy ARS Spatial
+    static inline bool presentAsFixedRole = false;                       // tests: draw like Source / Room (README screenshots)
+    static bool roleMenuHidden() { return roleIsFixed() || presentAsFixedRole; }
     Role role() const { return CHORO_ROLE >= 0 ? (Role) CHORO_ROLE : (Role) (int) apvts.getRawParameterValue ("role")->load(); }
     int slotIndex() const { return slot.load(); }
     void syncRole();   // (un)register as Source or Room; also run by a timer
@@ -58,7 +60,11 @@ public:
     void tickForTesting() { timerCallback(); }
     void oscForTesting (const juce::OSCMessage& m) { oscMessageReceived (m); }
     void takeOverRoom();
-    juce::String phoneUrl() const { return phone.isRunning() ? phone.url() : juce::String(); }
+    juce::String phoneUrl() const
+    {
+        if (auto* fake = std::getenv ("CHORO_SCREENSHOT_URL")) return fake;   // README screenshots: don't publish a real address
+        return phone.isRunning() ? phone.url() : juce::String();
+    }
     juce::String phoneError() const { return phoneErr; }
     bool trackerReceiving() const { return juce::Time::getMillisecondCounterHiRes() - trkLast.load() < 2000.0; }
 

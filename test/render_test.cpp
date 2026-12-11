@@ -65,6 +65,9 @@ int main (int argc, char** argv)
     if (auto* snapDir = std::getenv ("ARS_SNAPSHOT"))   // render the real editor windows to PNG
     {
         const double fs = 48000; const int B = 512;
+        ARSProcessor::presentAsFixedRole = true;
+        setenv ("CHORO_NO_UPDATE_CHECK", "1", 1);
+        setenv ("CHORO_SCREENSHOT_URL", "https://192.168.1.20:8443/", 1);
         ARSProcessor room;
         setP (room, "role", 1.0f);
         room.syncRole();
@@ -113,7 +116,12 @@ int main (int argc, char** argv)
             std::printf ("wrote %s (%dx%d)\n", f.getFullPathName().toRawUTF8(), img.getWidth(), img.getHeight());
         };
         snap (room, "room.png");
+        srcs[0]->setScript (MotionScript::defaultCode());
         snap (*srcs[0], "source.png");
+        setP (room, "monitor", 1.0f);
+        for (int blk = 0; blk < 20; ++blk) { rb.clear(); for (auto& sp : srcs) { for (int t = 0; t < B; ++t) { const float v = (rnd.nextFloat() * 2 - 1) * 0.2f; sb.setSample (0, t, v); sb.setSample (1, t, v); } sp->processBlock (sb, midi); } room.processBlock (rb, midi); }
+        room.tickForTesting();
+        snap (room, "room_direct.png");
         return 0;
     }
     if (auto* secs = std::getenv ("ARS_PHONE_TEST"))   // run only the phone server for N seconds

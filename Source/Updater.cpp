@@ -196,6 +196,7 @@ void Updater::setState (State s, const juce::String& message)
 
 void Updater::checkIfDue()
 {
+    if (std::getenv ("CHORO_NO_UPDATE_CHECK") != nullptr) return;   // tests / screenshots
     if (! autoCheck() || isThreadRunning() || st.load() == State::available || st.load() == State::installed) return;
     const auto last = settings().getValue ("lastUpdateCheck").getLargeIntValue();
     if (juce::Time::currentTimeMillis() - last < 24LL * 3600 * 1000) return;

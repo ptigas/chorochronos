@@ -401,7 +401,7 @@ ARSEditor::ARSEditor (ARSProcessor& p) : AudioProcessorEditor (p), proc (p), map
 
     roleBox.addItemList ({ "SOURCE", "ROOM (MASTER)" }, 1);
     roleAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "role", roleBox);
-    if (! ARSProcessor::roleIsFixed()) addAndMakeVisible (roleBox);
+    if (! ARSProcessor::roleMenuHidden()) addAndMakeVisible (roleBox);
 
     addSlider ("x", "X");
     addSlider ("y", "Y");
@@ -664,7 +664,7 @@ void ARSEditor::timerCallback()
     {
         s << (proc.slotIndex() >= 0 ? "SOURCE SLOT " + juce::String (proc.slotIndex() + 1) : juce::String ("NO FREE SLOT")) << "\n";
         if (! Registry::get().hasRoom()) s << "NO ROOM FOUND - ADD CHOROCHRONOS ROOM TO THE MASTER TRACK\n";
-        if (! ARSProcessor::roleIsFixed()) s << "LEGACY PLUGIN - FOR NEW WORK USE CHOROCHRONOS SOURCE / ROOM\n";
+        if (! ARSProcessor::roleMenuHidden()) s << "LEGACY PLUGIN - FOR NEW WORK USE CHOROCHRONOS SOURCE / ROOM\n";
         s << "THIS TRACK IS HEARD THROUGH THE ROOM ON THE MASTER.\nDRAG THE DOT OR WRITE A MOTION SCRIPT.";
     }
     info.setText (s, juce::dontSendNotification);
@@ -686,7 +686,12 @@ void ARSEditor::paint (juce::Graphics& g)
     const juce::String sub = room ? "ROOM" + dot + juce::String ((int) lay->speakers.size()) + " CH" + dot
                                         + (Registry::get().direct.load() ? "DIRECT MONITOR" : "SPEAKER MONITOR")
                                   : juce::String ("SOURCE");
-    if (! bannerVisible) g.drawText (sub, 360, 14, juce::jmax (40, modeBox.getX() - 380), 26, juce::Justification::centredLeft);
+    if (! bannerVisible)
+    {
+        const int x0 = versionBtn.getRight() + 18;
+        const int x1 = room && modeBox.isVisible() ? modeBox.getX() - 16 : getWidth() - 24 - (roleBox.isVisible() ? 170 : 0);
+        g.drawText (sub, x0, 14, juce::jmax (40, x1 - x0), 26, juce::Justification::centredLeft);
+    }
     g.drawHorizontalLine (kHeader - 6, 24.0f, (float) getWidth() - 24.0f);
 
     // panel divider + section titles
@@ -732,7 +737,7 @@ void ARSEditor::resized()
 
     // header controls (right)
     auto header = r.removeFromTop (kHeader).reduced (24, 14);
-    if (! ARSProcessor::roleIsFixed()) { roleBox.setBounds (header.removeFromRight (150)); header.removeFromRight (8); }
+    if (! ARSProcessor::roleMenuHidden()) { roleBox.setBounds (header.removeFromRight (150)); header.removeFromRight (8); }
     if (room) { modeBox.setBounds (header.removeFromRight (190)); header.removeFromRight (16); }
     header.removeFromLeft (290);                     // title
     versionBtn.setBounds (header.removeFromLeft (60));
