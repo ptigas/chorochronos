@@ -13,15 +13,16 @@ class MotionScript
 public:
     struct Out
     {
-        float x = 0, y = 0;
-        bool hasXY = false, hasSpread = false, hasGain = false, hasRolloff = false;
+        float x = 0, y = 0, z = 1.2f;
+        bool hasXY = false, hasZ = false, hasSpread = false, hasGain = false, hasRolloff = false;
         float spread = 0.8f, gainDb = 0, rolloff = 24;
     };
 
     static juce::String defaultCode();
     static juce::String prelude (const Layout&);
 
-    juce::Result compile (const juce::String& userCode, const Layout&);   // message thread
+    // pathDecl: JavaScript defining PATH (the drawn path) for the path() helper
+    juce::Result compile (const juce::String& userCode, const Layout&, const juce::String& pathDecl = "var PATH = null;");   // message thread
     bool eval (double t, double beat, double bpm, Out& out);              // audio thread (never blocks)
     bool isReady() const { return ready.load(); }
     juce::String lastError() const;

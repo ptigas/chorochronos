@@ -17,13 +17,15 @@ jobs:
       - name: Configure
         run: cmake -B build -A x64
       - name: Build VST3
-        run: cmake --build build --config Release --target ARSSpatial_VST3 --parallel
+        run: cmake --build build --config Release --target ChoroSource_VST3 ChoroRoom_VST3 ARSSpatial_VST3 --parallel
       - name: Package
         shell: pwsh
         run: |
-          $vst = Get-ChildItem -Recurse -Directory -Filter "ARS Spatial.vst3" build | Select-Object -First 1
           New-Item -ItemType Directory -Force dist | Out-Null
-          Compress-Archive -Path $vst.FullName -DestinationPath "dist/chorochronos-windows-x64-vst3.zip"
+          $vst = foreach ($n in "Chorochronos Source.vst3", "Chorochronos Room.vst3", "ARS Spatial.vst3") {
+            (Get-ChildItem -Recurse -Directory -Filter $n build | Where-Object { $_.FullName -match 'Release' } | Select-Object -First 1).FullName
+          }
+          Compress-Archive -Path $vst -DestinationPath "dist/chorochronos-windows-x64-vst3.zip"
           Get-ChildItem dist/*.zip | ForEach-Object { (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower() | Out-File -Encoding ascii -NoNewline "$($_.FullName).sha256" }
       - uses: actions/upload-artifact@v4
         with:
@@ -39,21 +41,26 @@ jobs:
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
       - name: Build VST3 + AU
-        run: cmake --build build --target ARSSpatial_VST3 ARSSpatial_AU --parallel
+        run: cmake --build build --target ChoroSource_VST3 ChoroSource_AU ChoroRoom_VST3 ChoroRoom_AU ARSSpatial_VST3 ARSSpatial_AU --parallel
       - name: Sign (ad-hoc) and verify
         run: |
-          cd build/ARSSpatial_artefacts/Release
-          for b in "VST3/ARS Spatial.vst3" "AU/ARS Spatial.component"; do
+          mkdir -p stage/VST3 stage/AU
+          for t in ChoroSource:"Chorochronos Source" ChoroRoom:"Chorochronos Room" ARSSpatial:"ARS Spatial"; do
+            d="build/${t%%:*}_artefacts/Release"; n="${t#*:}"
+            cp -R "$d/VST3/$n.vst3" stage/VST3/
+            cp -R "$d/AU/$n.component" stage/AU/
+          done
+          for b in stage/VST3/*.vst3 stage/AU/*.component; do
             codesign --force --deep --sign - --timestamp=none "$b"
             codesign --verify --deep --strict --verbose=2 "$b"
           done
       - name: Package
         run: |
           mkdir -p dist
-          cd build/ARSSpatial_artefacts/Release
-          zip -qry ../../../dist/chorochronos-macos-universal-vst3.zip "VST3/ARS Spatial.vst3"
-          zip -qry ../../../dist/chorochronos-macos-universal-au.zip "AU/ARS Spatial.component"
-          cd ../../../dist && for f in *.zip; do shasum -a 256 "$f" | cut -d' ' -f1 > "$f.sha256"; done
+          cd stage
+          zip -qry ../dist/chorochronos-macos-universal-vst3.zip VST3
+          zip -qry ../dist/chorochronos-macos-universal-au.zip AU
+          cd ../dist && for f in *.zip; do shasum -a 256 "$f" | cut -d' ' -f1 > "$f.sha256"; done
       - uses: actions/upload-artifact@v4
         with:
           name: chorochronos-macos-universal
@@ -76,8 +83,9 @@ jobs:
         run: |
           ls -la dist
           cat > notes.md <<'NOTES'
-          Unsigned builds.
-          - Windows: unzip and copy "ARS Spatial.vst3" into C:\Program Files\Common Files\VST3
+          Unsigned builds. Two plugins: "Chorochronos Source" (on each track) and "Chorochronos Room" (on the Master).
+          "ARS Spatial" is the earlier combined plugin, included only so older Live sets keep working.
+          - Windows: unzip and copy the .vst3 folders into C:\Program Files\Common Files\VST3
           - macOS: copy into ~/Library/Audio/Plug-Ins/VST3 (or Components for AU). If macOS blocks it, run
             xattr -dr com.apple.quarantine "<path to the plugin>"
           - Phone head tracking: scan the QR code on the Room's map (same Wi-Fi), accept the certificate warning once.

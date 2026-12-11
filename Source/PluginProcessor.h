@@ -26,7 +26,7 @@ public:
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
-    const juce::String getName() const override { return "ARS Spatial"; }
+    const juce::String getName() const override { return JucePlugin_Name; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 2.0; }
@@ -39,7 +39,11 @@ public:
     void setStateInformation (const void*, int) override;
     void updateTrackProperties (const TrackProperties&) override;
 
-    Role role() const { return (Role) (int) apvts.getRawParameterValue ("role")->load(); }
+   #ifndef CHORO_ROLE
+    #define CHORO_ROLE -1
+   #endif
+    static constexpr bool roleIsFixed() { return CHORO_ROLE >= 0; }   // Chorochronos Source / Room; -1 = legacy ARS Spatial
+    Role role() const { return CHORO_ROLE >= 0 ? (Role) CHORO_ROLE : (Role) (int) apvts.getRawParameterValue ("role")->load(); }
     int slotIndex() const { return slot.load(); }
     void syncRole();   // (un)register as Source or Room; also run by a timer
     bool isActiveRoom() const { return Registry::get().isRoom (const_cast<ARSProcessor*> (this)); }
@@ -57,6 +61,13 @@ public:
     juce::String phoneUrl() const { return phone.isRunning() ? phone.url() : juce::String(); }
     juce::String phoneError() const { return phoneErr; }
     bool trackerReceiving() const { return juce::Time::getMillisecondCounterHiRes() - trkLast.load() < 2000.0; }
+
+    // drawn path (Source role): points with normalised time 0..1, looped over 'pathlen' beats
+    struct PathPt { float t, x, y; };
+    using Path = std::vector<PathPt>;
+    void setPath (Path pts);   // message thread
+    std::shared_ptr<const Path> getPath() const { return std::atomic_load (&path); }
+    double songBeat() const { return lastBeat.load(); }
 
     // live-coded motion (Source role)
     juce::Result setScript (const juce::String& code);   // compiles, stores, enables
@@ -119,5 +130,10 @@ private:
     juce::String scriptCode;
     double freeTime = 0, lastEvalTime = -1;
     MotionScript::Out lastMotion;
+    std::shared_ptr<const Path> path = std::make_shared<const Path>();
+    std::atomic<double> lastBeat { 0 };
+    juce::String pathDecl() const;
+    static bool pathAt (const Path&, double u, float& x, float& y);
+    void handleSourceOsc (const juce::String& id, const juce::String& what, const juce::OSCMessage&);
     bool haveMotion = false;
 };

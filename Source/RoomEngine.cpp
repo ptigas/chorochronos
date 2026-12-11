@@ -157,7 +157,7 @@ void RoomEngine::prepare (double sampleRate, int block, std::shared_ptr<const La
     for (auto& r : rd) r.assign ((size_t) maxBlock, 0.0f);
     vout.assign ((size_t) maxBlock, 0.0f);
     shelfA = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 2000.0f / (float) fs);   // one-pole @ 2 kHz
-    for (auto& s : src) { s.prevGain.assign ((size_t) N, 0.0f); s.fresh = true; s.gen = 0; s.dline.assign ((size_t) dlen, 0.0f); s.silentBlocks = 1 << 20; }
+    for (auto& s : src) { s.prevGain.assign ((size_t) N, 0.0f); s.fresh = true; s.gen = 0; s.dline.assign ((size_t) dlen, 0.0f); s.pdl.assign ((size_t) dlen, 0.0f); s.silentBlocks = 1 << 20; s.airZ = 0; s.prevAirA = -1; s.prevDop = 0; }
     limGain = 1.0f;
     if (hpEq) hpEq->prepare (fs);
 
@@ -198,32 +198,38 @@ float RoomEngine::distanceGainDb (float d, float law, float ref, float curve)
     return juce::jlimit (-90.0f, 12.0f, -law * shaped);
 }
 
+float RoomEngine::centreDist (const SourceSlot& s) const
+{
+    // distance from the audience centre at ear height
+    const float x = s.x.load(), y = s.y.load(), z = s.z.load() - layout->earZ;
+    return std::sqrt (x * x + y * y + z * z);
+}
+
 float RoomEngine::sourceGain (const SourceSlot& s, const RoomParams& p) const
 {
-    const float x = s.x.load(), y = s.y.load();
-    const float dgain = p.distLaw > 0.001f ? juce::Decibels::decibelsToGain (distanceGainDb (std::sqrt (x * x + y * y), p.distLaw, p.distRef, p.distCurve), -90.0f) : 1.0f;
+    const float dgain = p.distLaw > 0.001f ? juce::Decibels::decibelsToGain (distanceGainDb (centreDist (s), p.distLaw, p.distRef, p.distCurve), -90.0f) : 1.0f;
     return s.gain.load() * dgain;
 }
 
 void RoomEngine::dbap (const SourceSlot& s, std::vector<float>& g, const RoomParams& p) const
 {
-    const float x = s.x.load(), y = s.y.load(), sp = s.spread.load(), ro = s.rolloff.load(), gain = s.gain.load();
+    const float x = s.x.load(), y = s.y.load(), z = s.z.load(), sp = s.spread.load(), ro = s.rolloff.load(), gain = s.gain.load();
     const float e = -0.5f * ro / 6.0206f, s2 = sp * sp;
     float tot = 0;
     for (size_t i = 0; i < g.size(); ++i)
     {
         const auto& k = layout->speakers[i];
-        const float d2 = (x - k.x) * (x - k.x) + (y - k.y) * (y - k.y) + s2;
+        const float d2 = (x - k.x) * (x - k.x) + (y - k.y) * (y - k.y) + (z - k.z) * (z - k.z) + s2;
         g[i] = std::pow (d2, e);
         tot += g[i] * g[i];
     }
-    const float dist = std::sqrt (x * x + y * y);   // from the audience centre
+    const float dist = centreDist (s);
     const float dgain = p.distLaw > 0.001f ? juce::Decibels::decibelsToGain (distanceGainDb (dist, p.distLaw, p.distRef, p.distCurve), -90.0f) : 1.0f;
     const float nrm = gain * dgain / std::sqrt (juce::jmax (tot, 1e-12f));
     for (auto& v : g) v *= nrm;
 }
 
-void RoomEngine::renderVSrc (VSrc& v, float bx, float by, float bz, const std::vector<float>& dl, bool,
+void RoomEngine::renderVSrc (VSrc& v, float bx, float by, float bz, const std::vector<float>& dl, float delayOffset,
                              const RoomParams& p, int n, float* outL, float* outR, const float rot[9])
 {
     struct { float x, y, z; } S { bx, by, bz };
@@ -249,7 +255,7 @@ void RoomEngine::renderVSrc (VSrc& v, float bx, float by, float bz, const std::v
     const float hz = (rot[6] * wx + rot[7] * wy + rot[8] * wz) / dist;
 
     const auto& tri = model->lookup (hx, hy, hz);
-    const float D = dist / 343.0f * (float) fs;
+    const float D = juce::jmax (0.0f, (dist - delayOffset) / 343.0f * (float) fs);
     float dL = D, dR = D;
     for (int k = 0; k < 3; ++k) { dL += tri.w[k] * model->dL[(size_t) tri.i[k]]; dR += tri.w[k] * model->dR[(size_t) tri.i[k]]; }
     const float att = 0.5f * (1.0f + hy);
@@ -381,6 +387,40 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
             if (m0 != 1.0f || target != 1.0f)
                 for (int t = 0; t < n; ++t) tmp[(size_t) t] *= m0 + dm * (float) (t + 1);
             stm.prevMix = target;
+
+            // air absorption: a one-pole low-pass closing with distance from the audience centre
+            const float dc = centreDist (s);
+            const float fc = 20000.0f / (1.0f + p.air * 0.6f * juce::jmax (0.0f, dc - 1.0f));
+            const float a1 = p.air > 0.001f ? 1.0f - std::exp (-juce::MathConstants<float>::twoPi * juce::jmin (fc, 0.45f * (float) fs) / (float) fs) : 1.0f;
+            const float a0 = stm.prevAirA < 0 ? a1 : stm.prevAirA, da = (a1 - a0) / (float) n;
+            if (a0 < 1.0f || a1 < 1.0f)
+            {
+                float z = stm.airZ;
+                for (int t = 0; t < n; ++t) { z += (tmp[(size_t) t] - z) * (a0 + da * (float) (t + 1)); tmp[(size_t) t] = z; }
+                stm.airZ = z;
+            }
+            else stm.airZ = tmp[(size_t) (n - 1)];
+            stm.prevAirA = a1;
+
+            // propagation delay (Doppler) for the speaker feeds; direct monitoring does it in the renderer
+            for (int t = 0; t < n; ++t) stm.pdl[(size_t) ((widx + t) & dMask)] = tmp[(size_t) t];
+            const float want = p.direct ? 0.0f : p.doppler * dc / kC * (float) fs;
+            const float step = 0.15f * (float) n;                 // slew limit: at most ~15 % pitch shift
+            const float d0 = stm.prevDop, d1 = juce::jlimit (d0 - step, d0 + step, want);
+            if (d0 > 0.01f || d1 > 0.01f)
+            {
+                const float dd = (d1 - d0) / (float) n;
+                for (int t = 0; t < n; ++t)
+                {
+                    const double rp = (double) (widx + t) - (double) (d0 + dd * (float) (t + 1));
+                    const double fl = std::floor (rp);
+                    const int64_t i0 = (int64_t) fl;
+                    const float fr = (float) (rp - fl);
+                    const float a = stm.pdl[(size_t) (i0 & dMask)], b = stm.pdl[(size_t) ((i0 + 1) & dMask)];
+                    tmp[(size_t) t] = a + (b - a) * fr;
+                }
+            }
+            stm.prevDop = d1;
         }
         float e = 0;
         for (int t = 0; t < n; ++t) e += tmp[(size_t) t] * tmp[(size_t) t];
@@ -481,7 +521,7 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
             if (v.kind > 0 && p.reflections < 0.001f) { v.prevDL = -1; continue; }
             if (spk[(size_t) v.spk].silentBlocks > quietLimit) { v.prevDL = -1; continue; }   // nothing left in the delay line
             const auto& S = layout->speakers[(size_t) v.spk];
-            renderVSrc (v, S.x, S.y, S.z, spk[(size_t) v.spk].dline, true, p, n, outL, outR, rot);
+            renderVSrc (v, S.x, S.y, S.z, spk[(size_t) v.spk].dline, 0.0f, p, n, outL, outR, rot);
         }
     }
     else
@@ -492,7 +532,10 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
             const auto& s = reg.slots[v.spk];
             if (s.active.load() == 0 || src[v.spk].silentBlocks > quietLimit) { v.prevDL = -1; continue; }
             if (v.kind > 0 && p.reflections < 0.001f) { v.prevDL = -1; continue; }
-            renderVSrc (v, s.x.load(), s.y.load(), layout->earZ, src[v.spk].dline, false, p, n, outL, outR, rot);
+            // Doppler amount: remove (1 - doppler) of the direct path's travel time from every path
+            const float sx = s.x.load() - p.lx, sy = s.y.load() - p.ly, sz = s.z.load() - layout->earZ;
+            const float off = (1.0f - p.doppler) * std::sqrt (sx * sx + sy * sy + sz * sz);
+            renderVSrc (v, s.x.load(), s.y.load(), s.z.load(), src[v.spk].dline, off, p, n, outL, outR, rot);
         }
     }
 

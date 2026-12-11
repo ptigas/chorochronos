@@ -155,7 +155,7 @@ void MapView::paint (juce::Graphics& g)
     // signal lines: listener <- active speakers (or, in direct monitoring, <- sounding sources)
     if (room && directMon)
     {
-        std::lock_guard<std::mutex> lk (reg.mutex);
+        Registry::Lock lk (reg);
         for (auto& s : reg.slots)
         {
             if (s.active.load() == 0) continue;
@@ -196,7 +196,7 @@ void MapView::paint (juce::Graphics& g)
 
     // sources: circle + crosshair, spread halo, name in caps
     {
-        std::lock_guard<std::mutex> lk (reg.mutex);
+        Registry::Lock lk (reg);
         for (int i = 0; i < Registry::kMaxSources; ++i)
         {
             auto& s = reg.slots[i];
@@ -218,7 +218,7 @@ void MapView::paint (juce::Graphics& g)
             g.drawLine (p.x - r - 5, p.y, p.x + r + 5, p.y, 0.7f);
             g.drawLine (p.x, p.y - r - 5, p.x, p.y + r + 5, 0.7f);
             g.setFont (font (9.5f, true, 0.1f));
-            const auto nm = s.name.toUpperCase();
+            const auto nm = s.getName().toUpperCase();
             const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), nm);
             if (p.x + r + 7 + tw > (float) getWidth() - 8)
                 g.drawText (nm, juce::Rectangle<float> (p.x - r - 7 - tw, p.y - 14, tw, 12), juce::Justification::right);
@@ -249,7 +249,7 @@ void MapView::paint (juce::Graphics& g)
     {
         g.setColour (accent);
         g.setFont (font (11.0f, true, 0.1f));
-        g.drawText ("NO ROOM YET - ADD ARS SPATIAL TO THE MASTER AND SET ROLE = ROOM", getLocalBounds().removeFromBottom (30), juce::Justification::centred);
+        g.drawText ("NO ROOM YET - ADD CHOROCHRONOS ROOM TO THE MASTER TRACK", getLocalBounds().removeFromBottom (30), juce::Justification::centred);
     }
 }
 
@@ -270,23 +270,13 @@ int MapView::sourceAt (juce::Point<float> sp) const
 
 void MapView::gesture (int slot, bool begin)
 {
-    auto& reg = Registry::get();
-    std::lock_guard<std::mutex> lk (reg.mutex);
-    if (auto* p = dynamic_cast<ARSProcessor*> (reg.slots[slot].owner))
-        for (auto id : { "x", "y" })
-            if (auto* prm = p->apvts.getParameter (id))
-                begin ? prm->beginChangeGesture() : prm->endChangeGesture();
+    for (auto id : { "x", "y" }) Registry::get().sourceGesture (slot, id, begin);
 }
 
 void MapView::setSourceXY (int slot, float x, float y)
 {
-    auto& reg = Registry::get();
-    std::lock_guard<std::mutex> lk (reg.mutex);
-    if (auto* p = dynamic_cast<ARSProcessor*> (reg.slots[slot].owner))
-    {
-        if (auto* px = p->apvts.getParameter ("x")) px->setValueNotifyingHost (px->convertTo0to1 (x));
-        if (auto* py = p->apvts.getParameter ("y")) py->setValueNotifyingHost (py->convertTo0to1 (y));
-    }
+    Registry::get().setSourceParam (slot, "x", x);
+    Registry::get().setSourceParam (slot, "y", y);
 }
 
 void MapView::setParam (const juce::String& id, float v)
@@ -411,7 +401,7 @@ ARSEditor::ARSEditor (ARSProcessor& p) : AudioProcessorEditor (p), proc (p), map
 
     roleBox.addItemList ({ "SOURCE", "ROOM (MASTER)" }, 1);
     roleAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "role", roleBox);
-    addAndMakeVisible (roleBox);
+    if (! ARSProcessor::roleIsFixed()) addAndMakeVisible (roleBox);
 
     addSlider ("x", "X");
     addSlider ("y", "Y");
@@ -673,7 +663,8 @@ void ARSEditor::timerCallback()
     else
     {
         s << (proc.slotIndex() >= 0 ? "SOURCE SLOT " + juce::String (proc.slotIndex() + 1) : juce::String ("NO FREE SLOT")) << "\n";
-        if (! Registry::get().hasRoom()) s << "NO ROOM FOUND - ADD ARS SPATIAL TO THE MASTER, ROLE = ROOM\n";
+        if (! Registry::get().hasRoom()) s << "NO ROOM FOUND - ADD CHOROCHRONOS ROOM TO THE MASTER TRACK\n";
+        if (! ARSProcessor::roleIsFixed()) s << "LEGACY PLUGIN - FOR NEW WORK USE CHOROCHRONOS SOURCE / ROOM\n";
         s << "THIS TRACK IS HEARD THROUGH THE ROOM ON THE MASTER.\nDRAG THE DOT OR WRITE A MOTION SCRIPT.";
     }
     info.setText (s, juce::dontSendNotification);
@@ -741,8 +732,7 @@ void ARSEditor::resized()
 
     // header controls (right)
     auto header = r.removeFromTop (kHeader).reduced (24, 14);
-    roleBox.setBounds (header.removeFromRight (150));
-    header.removeFromRight (8);
+    if (! ARSProcessor::roleIsFixed()) { roleBox.setBounds (header.removeFromRight (150)); header.removeFromRight (8); }
     if (room) { modeBox.setBounds (header.removeFromRight (190)); header.removeFromRight (16); }
     header.removeFromLeft (290);                     // title
     versionBtn.setBounds (header.removeFromLeft (60));

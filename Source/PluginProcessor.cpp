@@ -33,6 +33,20 @@ std::shared_ptr<const HrirRaw> defaultHrir()
     return h;
 }
 
+// called by the Room / OSC (possibly from another Chorochronos binary) through the shared bus
+void sourceSetParam (void* owner, const char* id, float v)
+{
+    auto* p = static_cast<ARSProcessor*> (owner);
+    if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p->apvts.getParameter (id)))
+        r->setValueNotifyingHost (r->convertTo0to1 (r->getNormalisableRange().snapToLegalValue (v)));
+}
+
+void sourceGestureFn (void* owner, const char* id, bool begin)
+{
+    auto* p = static_cast<ARSProcessor*> (owner);
+    if (auto* prm = p->apvts.getParameter (id)) begin ? prm->beginChangeGesture() : prm->endChangeGesture();
+}
+
 float wrap180 (float a)
 {
     while (a > 180) a -= 360;
@@ -51,6 +65,7 @@ APVTS::ParameterLayout ARSProcessor::createParams()
     auto dB = AudioParameterFloatAttributes{}.withLabel ("dB");
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "x", 1 }, "Source X", NormalisableRange<float> (-12.f, 12.f, 0.01f), 0.f, metres));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "y", 1 }, "Source Y", NormalisableRange<float> (-12.f, 12.f, 0.01f), 0.f, metres));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "z", 1 }, "Source Height", NormalisableRange<float> (0.f, 8.f, 0.01f), 1.2f, metres));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "spread", 1 }, "Source Spread", NormalisableRange<float> (0.1f, 10.f, 0.01f, 0.5f), 0.8f, metres));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "rolloff", 1 }, "Source Rolloff", NormalisableRange<float> (1.f, 48.f, 0.1f, 0.6f), 24.f, dB));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "gain", 1 }, "Source Gain", NormalisableRange<float> (-60.f, 12.f, 0.1f), 0.f, dB));
@@ -66,6 +81,8 @@ APVTS::ParameterLayout ARSProcessor::createParams()
                                                   AudioParameterFloatAttributes{}.withLabel ("dB/2x")));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "dref", 1 }, "Near Distance", NormalisableRange<float> (0.5f, 10.f, 0.01f, 0.6f), 2.f, metres));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "dcurve", 1 }, "Distance Curve", NormalisableRange<float> (1.f, 3.f, 0.01f), 1.f));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "air", 1 }, "Air Absorption", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.3f));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "doppler", 1 }, "Doppler", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.f));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "level", 1 }, "Wet (spatial) Level", NormalisableRange<float> (-24.f, 12.f, 0.1f), 0.f, dB));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "dry", 1 }, "Dry (normal tracks)", NormalisableRange<float> (-60.f, 6.f, 0.1f, 2.0f), 0.f, dB));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "mode", 1 }, "Output", modeNames(), 0));
@@ -74,6 +91,9 @@ APVTS::ParameterLayout ARSProcessor::createParams()
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "hpeq", 1 }, "Headphone EQ", true));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "track", 1 }, "Head Tracking", true, AudioParameterBoolAttributes{}.withAutomatable (false)));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "script", 1 }, "Script Motion", false));
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "path", 1 }, "Path Motion", false));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "pathlen", 1 }, "Path Length", NormalisableRange<float> (1.f, 256.f, 1.f, 0.5f), 16.f,
+                                                  AudioParameterFloatAttributes{}.withLabel ("beats")));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "recsplit", 1 }, "Record Split Files", true, AudioParameterBoolAttributes{}.withAutomatable (false)));
     return l;
 }
@@ -177,7 +197,7 @@ void ARSProcessor::syncRole()
     if (role() == roleSource)
     {
         reg.releaseRoom (this);
-        if (slot.load() < 0) slot.store (reg.acquire (this));
+        if (slot.load() < 0) slot.store (reg.acquire (this, &sourceSetParam, &sourceGestureFn));
     }
     else
     {
@@ -193,8 +213,8 @@ void ARSProcessor::timerCallback()
     if (s >= 0)
     {
         auto& reg = Registry::get();
-        std::lock_guard<std::mutex> lk (reg.mutex);
-        if (trackName.isNotEmpty()) reg.slots[s].name = trackName;
+        Registry::Lock lk (reg);
+        if (trackName.isNotEmpty() && reg.slots[s].getName() != trackName) reg.slots[s].setName (trackName);
         if (hasTrackColour) reg.slots[s].colour.store (trackColour);
     }
     const bool room = role() == roleRoom;
@@ -202,7 +222,7 @@ void ARSProcessor::timerCallback()
     if (room && ! isActiveRoom() && (trackName.equalsIgnoreCase ("Main") || trackName.equalsIgnoreCase ("Master")))
         takeOverRoom();   // a Room on the Master always wins over one on a track
 
-    // diagnostics: ~/Library/Logs/ARS Spatial.log (every 2 s, Room only)
+    // diagnostics: ~/Library/Logs/Chorochronos.log (every 2 s, Room only)
     if (room && ++diagTick % 20 == 0)
     {
         juce::String line;
@@ -214,7 +234,7 @@ void ARSProcessor::timerCallback()
              << " resets=" << engine.statResets.load() << " mode=" << (int) apvts.getRawParameterValue ("mode")->load()
              << " lx=" << apvts.getRawParameterValue ("lx")->load() << " ly=" << apvts.getRawParameterValue ("ly")->load()
              << " suspended=" << (int) isSuspended() << "\n";
-        juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Logs/ARS Spatial.log").appendText (line);
+        juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Logs/Chorochronos.log").appendText (line);
     }
 
     // head tracker: listen on UDP 9000 while this is the Room and tracking is on
@@ -264,7 +284,7 @@ void ARSProcessor::oscMessageReceived (const juce::OSCMessage& m)
 {
     auto f = [&] (int i) { return i < m.size() && m[i].isFloat32() ? m[i].getFloat32() : (i < m.size() && m[i].isInt32() ? (float) m[i].getInt32() : 0.0f); };
     const auto a = m.getAddressPattern().toString();
-    if (a == "/ars/mix" && m.size() >= 3 && m[0].isString())
+    if ((a == "/choro/mix" || a == "/ars/mix") && m.size() >= 3 && m[0].isString())
     {
         // from the Chorochronos Live control-surface script: track name, fader dB, audible (mute/solo)
         const auto name = m[0].getString();
@@ -274,9 +294,15 @@ void ARSProcessor::oscMessageReceived (const juce::OSCMessage& m)
         auto& reg = Registry::get();
         const double now = juce::Time::getMillisecondCounterHiRes();
         reg.mixLinkTime.store (now);
-        std::lock_guard<std::mutex> lk (reg.mutex);
+        Registry::Lock lk (reg);
         for (auto& s : reg.slots)
-            if (s.active.load() != 0 && s.name == name) { s.mix.store (g); s.mixTime.store (now); }
+            if (s.active.load() != 0 && s.getName() == name) { s.mix.store (g); s.mixTime.store (now); }
+        return;
+    }
+    if (a.startsWith ("/choro/source/") || a.startsWith ("/ars/source/"))
+    {
+        const auto rest = a.fromFirstOccurrenceOf ("/source/", false, false);
+        handleSourceOsc (rest.upToLastOccurrenceOf ("/", false, false), rest.fromLastOccurrenceOf ("/", false, false), m);
         return;
     }
     if (a.endsWith ("/ypr") && m.size() >= 3) { trkYaw.store (f (0)); trkPitch.store (f (1)); trkRoll.store (f (2)); }
@@ -294,6 +320,82 @@ void ARSProcessor::oscMessageReceived (const juce::OSCMessage& m)
     trkLast.store (juce::Time::getMillisecondCounterHiRes());
 }
 
+bool ARSProcessor::pathAt (const Path& p, double u, float& x, float& y)
+{
+    if (p.size() < 2) return false;
+    if (u <= p.front().t) { x = p.front().x; y = p.front().y; return true; }
+    if (u >= p.back().t) { x = p.back().x; y = p.back().y; return true; }
+    size_t lo = 0, hi = p.size() - 1;
+    while (hi - lo > 1) { const size_t m = (lo + hi) / 2; if (p[m].t <= u) lo = m; else hi = m; }
+    const float w = (float) ((u - p[lo].t) / juce::jmax (1e-9, (double) (p[hi].t - p[lo].t)));
+    x = p[lo].x + (p[hi].x - p[lo].x) * w;
+    y = p[lo].y + (p[hi].y - p[lo].y) * w;
+    return true;
+}
+
+juce::String ARSProcessor::pathDecl() const
+{
+    auto p = getPath();
+    if (p == nullptr || p->size() < 2) return "var PATH = null;";
+    juce::String s;
+    s << "var PATH = { beats: " << apvts.getRawParameterValue ("pathlen")->load() << ", p: [";
+    for (size_t i = 0; i < p->size(); ++i) s << (i ? "," : "") << "[" << (*p)[i].t << "," << (*p)[i].x << "," << (*p)[i].y << "]";
+    s << "] };";
+    return s;
+}
+
+void ARSProcessor::setPath (Path pts)
+{
+    // normalise time to 0..1
+    if (pts.size() >= 2)
+    {
+        const float t0 = pts.front().t, span = juce::jmax (1e-6f, pts.back().t - t0);
+        for (auto& q : pts) q.t = (q.t - t0) / span;
+    }
+    std::atomic_store (&path, std::shared_ptr<const Path> (std::make_shared<Path> (std::move (pts))));
+    if (motion.isReady()) motion.compile (scriptCode, *Registry::get().getLayout(), pathDecl());   // keep path() in scripts current
+}
+
+void ARSProcessor::handleSourceOsc (const juce::String& id, const juce::String& what, const juce::OSCMessage& m)
+{
+    // /ars/source/<track name or slot number>/<x|y|z|xy|xyz|polar|spread|gain|rolloff|path|script> args...
+    auto f = [&] (int i) { return i < m.size() && m[i].isFloat32() ? m[i].getFloat32() : (i < m.size() && m[i].isInt32() ? (float) m[i].getInt32() : 0.0f); };
+    auto& reg = Registry::get();
+    juce::Array<int> hits;
+    {
+        Registry::Lock lk (reg);
+        const int num = id.containsOnly ("0123456789") ? id.getIntValue() : 0;
+        const auto want = id.replaceCharacter ('_', ' ');
+        for (int i = 0; i < Registry::kMaxSources; ++i)
+        {
+            auto& s = reg.slots[i];
+            if (s.active.load() == 0 || s.owner == nullptr) continue;
+            const auto nm = s.getName();
+            if (num > 0 ? i + 1 == num : (nm.equalsIgnoreCase (want) || nm.replaceCharacter ('_', ' ').equalsIgnoreCase (want))) hits.add (i);
+        }
+    }
+    for (int i : hits)
+    {
+        auto set = [&reg, i] (const char* pid, float v) { reg.setSourceParam (i, pid, v); };
+        if (what == "x" && m.size() >= 1) set ("x", f (0));
+        else if (what == "y" && m.size() >= 1) set ("y", f (0));
+        else if (what == "z" && m.size() >= 1) set ("z", f (0));
+        else if (what == "xy" && m.size() >= 2) { set ("x", f (0)); set ("y", f (1)); }
+        else if (what == "xyz" && m.size() >= 3) { set ("x", f (0)); set ("y", f (1)); set ("z", f (2)); }
+        else if (what == "polar" && m.size() >= 2)   // azimuth (deg, 0 = front, clockwise), distance (m) [, height (m)]
+        {
+            const float a = juce::degreesToRadians (f (0)), d = f (1);
+            set ("x", d * std::sin (a)); set ("y", d * std::cos (a));
+            if (m.size() >= 3) set ("z", f (2));
+        }
+        else if (what == "spread" && m.size() >= 1) set ("spread", f (0));
+        else if (what == "gain" && m.size() >= 1) set ("gain", f (0));
+        else if (what == "rolloff" && m.size() >= 1) set ("rolloff", f (0));
+        else if (what == "path" && m.size() >= 1) set ("path", f (0) > 0.5f ? 1.0f : 0.0f);
+        else if (what == "script" && m.size() >= 1) set ("script", f (0) > 0.5f ? 1.0f : 0.0f);
+    }
+}
+
 void ARSProcessor::takeOverRoom()
 {
     Registry::get().forceRoom (this);
@@ -303,7 +405,7 @@ void ARSProcessor::takeOverRoom()
 juce::Result ARSProcessor::setScript (const juce::String& code)
 {
     scriptCode = code;
-    auto r = motion.compile (code, *Registry::get().getLayout());
+    auto r = motion.compile (code, *Registry::get().getLayout(), pathDecl());
     if (r.wasOk())
     {
         haveMotion = false;
@@ -354,22 +456,35 @@ void ARSProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
             float x = apvts.getRawParameterValue ("x")->load(), y = apvts.getRawParameterValue ("y")->load();
             float spread = apvts.getRawParameterValue ("spread")->load(), rolloff = apvts.getRawParameterValue ("rolloff")->load();
             float gainDb = apvts.getRawParameterValue ("gain")->load();
+            float z = apvts.getRawParameterValue ("z")->load();
+
+            // song position (Live's transport; free-running when stopped)
+            double t = freeTime, beat = freeTime * 2.0, bpm = 120.0;
+            if (auto* ph = getPlayHead())
+                if (auto pos = ph->getPosition())
+                {
+                    if (auto b = pos->getBpm()) bpm = *b;
+                    beat = freeTime * bpm / 60.0;
+                    if (pos->getIsPlaying())
+                    {
+                        if (auto ts = pos->getTimeInSeconds()) t = *ts;
+                        if (auto pq = pos->getPpqPosition()) beat = *pq;
+                    }
+                }
+            lastBeat.store (beat);
+
+            // drawn path
+            if (apvts.getRawParameterValue ("path")->load() > 0.5f)
+                if (auto pth = std::atomic_load (&path); pth && pth->size() >= 2)
+                {
+                    const double len = juce::jmax (1.0f, apvts.getRawParameterValue ("pathlen")->load());
+                    const double u = beat / len - std::floor (beat / len);
+                    pathAt (*pth, u, x, y);
+                }
 
             // live-coded motion: evaluated at most every ~5.8 ms, following Live's transport
             if (apvts.getRawParameterValue ("script")->load() > 0.5f && motion.isReady())
             {
-                double t = freeTime, beat = freeTime * 2.0, bpm = 120.0;
-                if (auto* ph = getPlayHead())
-                    if (auto pos = ph->getPosition())
-                    {
-                        if (auto b = pos->getBpm()) bpm = *b;
-                        beat = freeTime * bpm / 60.0;
-                        if (pos->getIsPlaying())
-                        {
-                            if (auto ts = pos->getTimeInSeconds()) t = *ts;
-                            if (auto pq = pos->getPpqPosition()) beat = *pq;
-                        }
-                    }
                 if (lastEvalTime < 0 || std::abs (t - lastEvalTime) >= 256.0 / sr)
                 {
                     MotionScript::Out o;
@@ -379,6 +494,7 @@ void ARSProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
                 if (haveMotion)
                 {
                     if (lastMotion.hasXY) { x = lastMotion.x; y = lastMotion.y; }
+                    if (lastMotion.hasZ) z = juce::jlimit (-2.0f, 20.0f, lastMotion.z);
                     if (lastMotion.hasSpread) spread = juce::jlimit (0.05f, 20.0f, lastMotion.spread);
                     if (lastMotion.hasGain) gainDb = juce::jlimit (-90.0f, 24.0f, lastMotion.gainDb);
                     if (lastMotion.hasRolloff) rolloff = juce::jlimit (0.5f, 60.0f, lastMotion.rolloff);
@@ -387,6 +503,7 @@ void ARSProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
             freeTime += n / sr;
             S.x.store (x);
             S.y.store (y);
+            S.z.store (z);
             S.spread.store (spread);
             S.rolloff.store (rolloff);
             S.gain.store (juce::Decibels::decibelsToGain (gainDb, -90.0f));
@@ -421,6 +538,8 @@ void ARSProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     p.distRef = apvts.getRawParameterValue ("dref")->load();
     p.distCurve = apvts.getRawParameterValue ("dcurve")->load();
     reg.dlaw.store (p.distLaw); reg.dref.store (p.distRef); reg.dcurve.store (p.distCurve);
+    p.air = apvts.getRawParameterValue ("air")->load();
+    p.doppler = apvts.getRawParameterValue ("doppler")->load();
     p.headphoneEq = apvts.getRawParameterValue ("hpeq")->load() > 0.5f;
     p.mode = (int) apvts.getRawParameterValue ("mode")->load();
     p.direct = apvts.getRawParameterValue ("monitor")->load() > 0.5f;
@@ -516,14 +635,14 @@ juce::String ARSProcessor::phoneStateJson()
     }
     j << "],\"sources\":[";
     {
-        std::lock_guard<std::mutex> lk (reg.mutex);
+        Registry::Lock lk (reg);
         bool first = true;
         for (auto& s : reg.slots)
         {
             if (s.active.load() == 0) continue;
             const juce::String col = "#" + juce::String::toHexString ((int) (s.colour.load() & 0xffffffu)).paddedLeft ('0', 6);
             j << (first ? "" : ",") << "{\"x\":" << s.x.load() << ",\"y\":" << s.y.load() << ",\"spread\":" << s.spread.load()
-              << ",\"level\":" << s.level.load() << ",\"colour\":\"" << col << "\",\"name\":" << juce::JSON::toString (s.name) << "}";
+              << ",\"level\":" << s.level.load() << ",\"colour\":\"" << col << "\",\"name\":" << juce::JSON::toString (s.getName()) << "}";
             first = false;
         }
     }
@@ -553,7 +672,7 @@ juce::String ARSProcessor::statusText() const
 
 juce::File ARSProcessor::renderDir() const
 {
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("ARS Renders");
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Chorochronos Renders");
 }
 
 juce::AudioProcessorEditor* ARSProcessor::createEditor() { return new ARSEditor (*this); }
@@ -565,6 +684,11 @@ void ARSProcessor::getStateInformation (juce::MemoryBlock& dest)
     state.setProperty ("hrtfPath", hrtfPath, nullptr);
     state.setProperty ("hpEqPath", hpEqPath, nullptr);
     state.setProperty ("scriptCode", scriptCode, nullptr);
+    {
+        juce::String ps;
+        for (auto& q : *getPath()) ps << q.t << "," << q.x << "," << q.y << ";";
+        state.setProperty ("pathData", ps, nullptr);
+    }
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
 
@@ -581,10 +705,20 @@ void ARSProcessor::setStateInformation (const void* data, int size)
         if (lp.isNotEmpty() && juce::File (lp).existsAsFile()) loadLayoutFile (juce::File (lp), err);
         if (hp.isNotEmpty() && juce::File (hp).existsAsFile()) loadHrtfFile (juce::File (hp), err);
         if (ep.isNotEmpty() && juce::File (ep).existsAsFile()) loadHeadphoneEqFile (juce::File (ep), err);
+        if (vt.hasProperty ("pathData"))
+        {
+            auto pts = std::make_shared<Path>();
+            for (auto& tok : juce::StringArray::fromTokens (vt.getProperty ("pathData").toString(), ";", ""))
+            {
+                auto v = juce::StringArray::fromTokens (tok, ",", "");
+                if (v.size() == 3) pts->push_back ({ v[0].getFloatValue(), v[1].getFloatValue(), v[2].getFloatValue() });
+            }
+            std::atomic_store (&path, std::shared_ptr<const Path> (pts));
+        }
         if (vt.hasProperty ("scriptCode"))
         {
             scriptCode = vt.getProperty ("scriptCode").toString();
-            motion.compile (scriptCode, *Registry::get().getLayout());   // errors are shown in the editor
+            motion.compile (scriptCode, *Registry::get().getLayout(), pathDecl());   // errors are shown in the editor
         }
         syncRole();
     }

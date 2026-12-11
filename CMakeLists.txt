@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ARSSpatial VERSION 0.2.3)
+project(ARSSpatial VERSION 0.3.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
@@ -62,29 +62,21 @@ else()
   set(ARS_FORMATS VST3)
 endif()
 
-juce_add_plugin(ARSSpatial
-    COMPANY_NAME "ARS"
-    BUNDLE_ID "org.ars.spatial"
-    PLUGIN_MANUFACTURER_CODE Arsx
-    PLUGIN_CODE Arsp
-    FORMATS ${ARS_FORMATS}
-    PRODUCT_NAME "ARS Spatial"
-    DESCRIPTION "Speaker-array spatializer with HRTF headphone monitoring"
-    IS_SYNTH FALSE
-    NEEDS_MIDI_INPUT FALSE
-    NEEDS_MIDI_OUTPUT FALSE
-    IS_MIDI_EFFECT FALSE
-    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
-    VST3_CATEGORIES Fx Spatial
-    AU_MAIN_TYPE kAudioUnitType_Effect
-    COPY_PLUGIN_AFTER_BUILD FALSE)   # install with ./install.sh while Live is closed
-
 juce_add_binary_data(ARSData SOURCES
     resources/sadie2_ku100_48k.arshrtf
     resources/layout_default.json
     resources/phone.html)
 
-target_sources(ARSSpatial PRIVATE
+if(ARS_PHONE_MBEDTLS)
+  set(ARS_PHONE_SERVER Source/PhoneServer_mbedtls.cpp)
+  set(ARS_PLATFORM_LIBS mbedtls mbedx509 mbedcrypto)
+else()
+  set(ARS_PHONE_SERVER Source/PhoneServer.mm)
+  set_source_files_properties(Source/PhoneServer.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+  set(ARS_PLATFORM_LIBS "-framework Network" "-framework Security" "-framework Foundation")
+endif()
+
+set(ARS_SOURCES
     Source/Layout.cpp
     Source/Hrtf.cpp
     Source/HeadphoneEq.cpp
@@ -94,39 +86,63 @@ target_sources(ARSSpatial PRIVATE
     Source/Registry.cpp
     Source/RoomEngine.cpp
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    Source/PluginEditor.cpp
+    ${ARS_PHONE_SERVER})
 
-target_compile_definitions(ARSSpatial PUBLIC
-    ARS_VERSION="${PROJECT_VERSION}"
-    JUCE_WEB_BROWSER=0
-    JUCE_USE_CURL=0
-    JUCE_VST3_CAN_REPLACE_VST2=0)
+# One code base, three plugins:
+#   Chorochronos Source - on every track that should be placed in the room (role fixed)
+#   Chorochronos Room   - on the Master: renders the 16 speaker feeds / headphone monitor (role fixed)
+#   ARS Spatial         - the earlier combined plugin with a role menu, kept so old Live sets still open
+# All of them share one bus inside the host process (see Registry.h).
+function(choro_plugin target product company bundle mfr code role description)
+  juce_add_plugin(${target}
+      COMPANY_NAME "${company}"
+      BUNDLE_ID "${bundle}"
+      PLUGIN_MANUFACTURER_CODE ${mfr}
+      PLUGIN_CODE ${code}
+      FORMATS ${ARS_FORMATS}
+      PRODUCT_NAME "${product}"
+      DESCRIPTION "${description}"
+      IS_SYNTH FALSE
+      NEEDS_MIDI_INPUT FALSE
+      NEEDS_MIDI_OUTPUT FALSE
+      IS_MIDI_EFFECT FALSE
+      EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+      VST3_CATEGORIES Fx Spatial
+      AU_MAIN_TYPE kAudioUnitType_Effect
+      COPY_PLUGIN_AFTER_BUILD FALSE)   # install with ./install.sh while Live is closed
+  target_sources(${target} PRIVATE ${ARS_SOURCES})
+  target_compile_definitions(${target} PUBLIC
+      ARS_VERSION="${PROJECT_VERSION}"
+      CHORO_ROLE=${role}
+      JUCE_WEB_BROWSER=0
+      JUCE_USE_CURL=0
+      JUCE_VST3_CAN_REPLACE_VST2=0)
+  target_include_directories(${target} PRIVATE ${MYSOFA_INCLUDES} third_party/qrcodegen/cpp)
+  target_link_libraries(${target}
+      PRIVATE
+          ${ARS_PLATFORM_LIBS}
+          ${ARS_ZLIB_LINK}
+          ARSData
+          mysofa-static
+          juce::juce_osc
+          juce::juce_javascript
+          juce::juce_cryptography
+          juce::juce_audio_utils
+          juce::juce_audio_formats
+          juce::juce_dsp
+      PUBLIC
+          juce::juce_recommended_config_flags
+          juce::juce_recommended_lto_flags
+          juce::juce_recommended_warning_flags)
+endfunction()
 
-target_include_directories(ARSSpatial PRIVATE ${MYSOFA_INCLUDES} third_party/qrcodegen/cpp)
-if(ARS_PHONE_MBEDTLS)
-  set(ARS_PHONE_SERVER Source/PhoneServer_mbedtls.cpp)
-  set(ARS_PLATFORM_LIBS mbedtls mbedx509 mbedcrypto)
-else()
-  set(ARS_PHONE_SERVER Source/PhoneServer.mm)
-  set_source_files_properties(Source/PhoneServer.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
-  set(ARS_PLATFORM_LIBS "-framework Network" "-framework Security" "-framework Foundation")
-endif()
-target_sources(ARSSpatial PRIVATE ${ARS_PHONE_SERVER})
-target_link_libraries(ARSSpatial PRIVATE ${ARS_PLATFORM_LIBS} ${ARS_ZLIB_LINK})
-target_link_libraries(ARSSpatial
-    PRIVATE
-        ARSData
-        mysofa-static
-        juce::juce_osc
-        juce::juce_javascript
-        juce::juce_cryptography
-        juce::juce_audio_utils
-        juce::juce_audio_formats
-        juce::juce_dsp
-    PUBLIC
-        juce::juce_recommended_config_flags
-        juce::juce_recommended_lto_flags
-        juce::juce_recommended_warning_flags)
+choro_plugin(ChoroSource "Chorochronos Source" "Chorochronos" "org.chorochronos.source" Chrn Csrc 0
+             "Places this track in the Chorochronos room")
+choro_plugin(ChoroRoom "Chorochronos Room" "Chorochronos" "org.chorochronos.room" Chrn Croo 1
+             "Chorochronos speaker-array renderer with HRTF headphone monitoring")
+choro_plugin(ARSSpatial "ARS Spatial" "ARS" "org.ars.spatial" Arsx Arsp -1
+             "Legacy combined Chorochronos plugin")
 
 # offline test harness (not part of the plugin)
 juce_add_console_app(ARSRenderTest PRODUCT_NAME "ars_render_test")
@@ -134,6 +150,6 @@ target_include_directories(ARSRenderTest PRIVATE ${MYSOFA_INCLUDES} third_party/
 target_link_libraries(ARSRenderTest PRIVATE ${ARS_PLATFORM_LIBS} ${ARS_ZLIB_LINK})
 target_sources(ARSRenderTest PRIVATE test/render_test.cpp Source/Layout.cpp Source/Hrtf.cpp Source/HeadphoneEq.cpp Source/MotionScript.cpp Source/Updater.cpp ${ARS_PHONE_SERVER} third_party/qrcodegen/cpp/qrcodegen.cpp Source/Registry.cpp
     Source/RoomEngine.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
-target_compile_definitions(ARSRenderTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="ARS Spatial" ARS_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(ARSRenderTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="Chorochronos" CHORO_ROLE=-1 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 ARS_VERSION="${PROJECT_VERSION}")
 target_link_libraries(ARSRenderTest PRIVATE ARSData mysofa-static juce::juce_osc juce::juce_javascript juce::juce_cryptography juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags)

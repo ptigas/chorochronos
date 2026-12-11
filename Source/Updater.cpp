@@ -80,6 +80,32 @@ juce::File bundleOf (juce::File f)
     return {};
 }
 
+// every plugin bundle in an unpacked package (not descending into bundles)
+juce::Array<juce::File> bundlesIn (const juce::File& dir)
+{
+    juce::Array<juce::File> out;
+    if (! dir.isDirectory()) return out;
+    for (const auto& e : juce::RangedDirectoryIterator (dir, false, "*", juce::File::findDirectories))
+    {
+        const auto f = e.getFile();
+        if (f.hasFileExtension ("vst3") || f.hasFileExtension ("component")) out.add (f);
+        else out.addArray (bundlesIn (f));
+    }
+    return out;
+}
+
+const char* kProducts[] = { "Chorochronos Source", "Chorochronos Room" };
+
+// is one of the plugins of this release missing next to the running one?
+bool companionsMissing()
+{
+    const auto b = bundleOf (ownModule());
+    if (! b.exists()) return false;
+    for (auto p : kProducts)
+        if (! b.getSiblingFile (juce::String (p) + "." + b.getFileExtension()).exists()) return true;
+    return false;
+}
+
 juce::File findBundle (const juce::File& dir, const juce::String& name)
 {
     for (const auto& e : juce::RangedDirectoryIterator (dir, true, "*", juce::File::findDirectories))
@@ -110,7 +136,7 @@ void Updater::cleanupPrevious()
             for (const auto& e : juce::RangedDirectoryIterator (b, true, "*.old", juce::File::findFiles))
                 e.getFile().deleteFile();   // fails harmlessly for files still in use / without rights
        #else
-        auto attic = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Caches/ARS Spatial/previous");
+        auto attic = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Caches/Chorochronos/previous");
         for (const auto& e : juce::RangedDirectoryIterator (attic, false, "*", juce::File::findDirectories))
             if (juce::Time::getCurrentTime() - e.getFile().getCreationTime() > juce::RelativeTime::days (2))
                 e.getFile().deleteRecursively();
@@ -146,7 +172,7 @@ juce::PropertiesFile& Updater::settings()
         juce::PropertiesFile::Options o;
         o.applicationName = "settings";
         o.filenameSuffix = ".xml";
-        o.folderName = "ARS Spatial";
+        o.folderName = "Chorochronos";
         o.osxLibrarySubFolder = "Application Support";
         props = std::make_unique<juce::PropertiesFile> (o);
     }
@@ -244,7 +270,8 @@ void Updater::doCheck()
         latest = tag.trimCharactersAtStart ("vV");
         zipUrl = z; shaUrl = zs; auxZipUrl = a; auxShaUrl = as;
     }
-    const bool newer = compareVersions (tag, currentVersion()) > 0;
+    const int cmp = compareVersions (tag, currentVersion());
+    const bool newer = cmp > 0 || (cmp == 0 && companionsMissing());   // also offers Source / Room to legacy installs
     const bool skipped = settings().getValue ("skippedVersion") == tag.trimCharactersAtStart ("vV");
     if (! newer) { setState (State::upToDate, "up to date"); return; }
     if (z.isEmpty() || zs.isEmpty()) { setState (State::failed, "release " + tag + " has no build for this platform"); return; }
@@ -290,44 +317,51 @@ void Updater::doInstall()
     if (! fetch (z, zs, 0.0f, a.isNotEmpty() ? 0.6f : 0.9f, pkgMain)) return;
     if (a.isNotEmpty() && as.isNotEmpty() && ! fetch (a, as, 0.6f, 0.9f, pkgAux)) return;
 
-    // where to install
+    // install every plugin in the packages: replace the installed copy, or add it next to its siblings
     const auto running = bundleOf (ownModule());
-    juce::Array<juce::File> targets;   // installed bundles to replace
-    if (installRootOverride.isDirectory())
+    auto fresh = bundlesIn (pkgMain);
+    fresh.addArray (bundlesIn (pkgAux));
+    if (fresh.isEmpty()) { setState (State::failed, "the update package is empty"); return; }
+    auto folderFor = [&] (const juce::File& b) -> juce::File
     {
-        for (auto n : { "ARS Spatial.vst3", "ARS Spatial.component" })
-            if (findBundle (installRootOverride, n).exists()) targets.add (findBundle (installRootOverride, n));
-    }
-    else
-    {
-        if (running.exists()) targets.add (running);
+        if (installRootOverride.isDirectory())
+        {
+            if (auto t = findBundle (installRootOverride, b.getFileName()); t.exists()) return t.getParentDirectory();
+            for (auto& other : bundlesIn (installRootOverride))
+                if (other.getFileExtension() == b.getFileExtension()) return other.getParentDirectory();
+            return installRootOverride;
+        }
+        if (running.exists() && running.getFileExtension() == b.getFileExtension()) return running.getParentDirectory();
        #if JUCE_MAC
-        for (auto d : { juce::File ("~/Library/Audio/Plug-Ins/VST3/ARS Spatial.vst3"), juce::File ("~/Library/Audio/Plug-Ins/Components/ARS Spatial.component") })
-            if (d.exists() && ! targets.contains (d)) targets.add (d);
+        return juce::File (b.hasFileExtension ("component") ? "~/Library/Audio/Plug-Ins/Components" : "~/Library/Audio/Plug-Ins/VST3");
+       #else
+        return running.exists() ? running.getParentDirectory() : juce::File();
        #endif
-    }
-    if (targets.isEmpty()) { setState (State::failed, "could not find the installed plugin"); return; }
+    };
 
-    for (auto& t : targets)
+    int done = 0;
+    for (auto& src : fresh)
     {
-        auto fresh = findBundle (pkgMain, t.getFileName());
-        if (! fresh.exists() && pkgAux.exists()) fresh = findBundle (pkgAux, t.getFileName());
-        if (! fresh.exists()) continue;
+        const auto dir = folderFor (src);
+        if (! dir.isDirectory()) continue;
+        const auto t = dir.getChildFile (src.getFileName());
        #if JUCE_WINDOWS
         // try in-process: rename every existing file (works even for the loaded DLL), copy the new tree in
         bool ok = true;
-        for (const auto& e : juce::RangedDirectoryIterator (t, true, "*", juce::File::findFiles))
-            if (! e.getFile().hasFileExtension ("old"))
-                ok = e.getFile().moveFileTo (e.getFile().withFileExtension (e.getFile().getFileExtension() + ".old")) && ok;
-        if (ok) ok = fresh.copyDirectoryTo (t);
+        if (t.exists())
+            for (const auto& e : juce::RangedDirectoryIterator (t, true, "*", juce::File::findFiles))
+                if (! e.getFile().hasFileExtension ("old"))
+                    ok = e.getFile().moveFileTo (e.getFile().withFileExtension (e.getFile().getFileExtension() + ".old")) && ok;
+        if (ok) ok = src.copyDirectoryTo (t);
         if (! ok)
         {
             // needs administrator rights: one elevated PowerShell step
             auto script = work.getChildFile ("install.ps1");
             script.replaceWithText ("$ErrorActionPreference = 'Stop'\r\n"
-                                    "$src = '" + fresh.getFullPathName().replace ("'", "''") + "'\r\n"
+                                    "$src = '" + src.getFullPathName().replace ("'", "''") + "'\r\n"
                                     "$dst = '" + t.getFullPathName().replace ("'", "''") + "'\r\n"
-                                    "Get-ChildItem -Recurse -File $dst | Where-Object { $_.Extension -ne '.old' } | ForEach-Object { Rename-Item -LiteralPath $_.FullName -NewName ($_.Name + '.old') -Force }\r\n"
+                                    "if (Test-Path $dst) { Get-ChildItem -Recurse -File $dst | Where-Object { $_.Extension -ne '.old' } | ForEach-Object { Rename-Item -LiteralPath $_.FullName -NewName ($_.Name + '.old') -Force } }\r\n"
+                                    "New-Item -ItemType Directory -Force $dst | Out-Null\r\n"
                                     "Copy-Item -Recurse -Force (Join-Path $src '*') $dst\r\n");
             const auto params = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script.getFullPathName() + "\"";
             SHELLEXECUTEINFOW sei {};
@@ -346,16 +380,22 @@ void Updater::doInstall()
         }
        #else
         // swap by rename: the host keeps using the loaded (moved) copy until it restarts
-        auto attic = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Caches/ARS Spatial/previous");
-        attic.createDirectory();
-        auto old = attic.getChildFile (t.getFileName() + "." + juce::String (juce::Time::currentTimeMillis()));
         auto staged = t.getSiblingFile ("." + t.getFileName() + ".new");
         staged.deleteRecursively();
-        if (! fresh.moveFileTo (staged) && ! fresh.copyDirectoryTo (staged)) { setState (State::failed, "could not stage " + t.getFileName()); return; }
-        if (! t.moveFileTo (old)) { staged.deleteRecursively(); setState (State::failed, "no permission to replace " + t.getFullPathName()); return; }
-        if (! staged.moveFileTo (t)) { old.moveFileTo (t); setState (State::failed, "could not install " + t.getFileName()); return; }
+        if (! src.moveFileTo (staged) && ! src.copyDirectoryTo (staged)) { setState (State::failed, "could not stage " + t.getFileName()); return; }
+        if (t.exists())
+        {
+            auto attic = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Caches/Chorochronos/previous");
+            attic.createDirectory();
+            auto old = attic.getChildFile (t.getFileName() + "." + juce::String (juce::Time::currentTimeMillis()));
+            if (! t.moveFileTo (old)) { staged.deleteRecursively(); setState (State::failed, "no permission to replace " + t.getFullPathName()); return; }
+            if (! staged.moveFileTo (t)) { old.moveFileTo (t); setState (State::failed, "could not install " + t.getFileName()); return; }
+        }
+        else if (! staged.moveFileTo (t)) { staged.deleteRecursively(); setState (State::failed, "could not install " + t.getFileName()); return; }
        #endif
+        ++done;
     }
+    if (done == 0) { setState (State::failed, "could not find where the plugins are installed"); return; }
     work.deleteRecursively();
     prog.store (1.0f);
     setState (State::installed, "installed - restart your DAW to load v" + latestVersion());

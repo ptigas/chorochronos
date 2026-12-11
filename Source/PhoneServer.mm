@@ -12,7 +12,7 @@ namespace
 juce::File tlsDir()
 {
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-               .getChildFile ("Application Support/ARS Spatial/tls");
+               .getChildFile ("Application Support/Chorochronos/tls");
 }
 
 bool runTool (const juce::StringArray& args, juce::String& err)
@@ -33,7 +33,7 @@ bool ensureIdentityFile (juce::File& p12, juce::String& err)
     p12 = d.getChildFile ("identity.p12");
     if (p12.existsAsFile()) return true;
     auto cfg = d.getChildFile ("openssl.cnf");
-    cfg.replaceWithText ("[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=ARS Spatial head tracker\n"
+    cfg.replaceWithText ("[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=Chorochronos head tracker\n"
                          "[ext]\nsubjectAltName=IP:" + PhoneServer::lanAddress() + ",IP:127.0.0.1,DNS:localhost\n"
                          "basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n");
     const auto key = d.getChildFile ("key.pem").getFullPathName(), crt = d.getChildFile ("cert.pem").getFullPathName();

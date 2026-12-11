@@ -1,3 +1,4 @@
+#include <functional>
 // Offline harness: one Source + one Room instance, pink noise, writes binaural WAVs for analysis.
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "../Source/PluginProcessor.h"
@@ -130,6 +131,138 @@ int main (int argc, char** argv)
         juce::Thread::sleep ((int) (atof (secs) * 1000));
         server.stop();
         std::printf ("stopped; ypr=%d moves=%d\n", ypr.load(), moves.load());
+        return 0;
+    }
+    if (auto* dir = std::getenv ("ARS_HOSTTEST"))   // load the built plugin binaries like a host: does audio cross between them?
+    {
+        juce::VST3PluginFormat fmt;
+        auto load = [&] (const juce::String& name) -> std::unique_ptr<juce::AudioPluginInstance>
+        {
+            juce::OwnedArray<juce::PluginDescription> found;
+            fmt.findAllTypesForFile (found, juce::File (dir).getChildFile (name).getFullPathName());
+            if (found.isEmpty()) { std::printf ("could not scan %s\n", name.toRawUTF8()); return nullptr; }
+            juce::String err;
+            auto inst = fmt.createInstanceFromDescription (*found[0], 48000.0, 512, err);
+            if (inst == nullptr) std::printf ("could not load %s: %s\n", name.toRawUTF8(), err.toRawUTF8());
+            return inst;
+        };
+        auto src = load ("Chorochronos Source.vst3"), room = load ("Chorochronos Room.vst3"), legacy = load ("ARS Spatial.vst3");
+        if (! src || ! room || ! legacy) return 1;
+        std::printf ("loaded: %s / %s / %s\n", src->getName().toRawUTF8(), room->getName().toRawUTF8(), legacy->getName().toRawUTF8());
+        for (auto* p : { src.get(), room.get(), legacy.get() }) { p->enableAllBuses(); p->prepareToPlay (48000.0, 512); }
+        juce::Thread::sleep (1500);   // roles register on a timer; HRTF model builds in the background
+        for (int k = 0; k < 40 && juce::MessageManager::getInstance()->runDispatchLoopUntil (50); ++k) {}
+        auto run = [&] (juce::AudioPluginInstance* s1, juce::AudioPluginInstance* s2, int blocks)
+        {
+            juce::AudioBuffer<float> a (2, 512), b (2, 512), r (2, 512);
+            juce::MidiBuffer midi; juce::Random rnd (5);
+            double e = 0, es = 0;
+            for (int k = 0; k < blocks; ++k)
+            {
+                for (int c = 0; c < 2; ++c) for (int t = 0; t < 512; ++t) { a.setSample (c, t, (rnd.nextFloat() * 2 - 1) * 0.1f); b.setSample (c, t, (rnd.nextFloat() * 2 - 1) * 0.1f); }
+                r.clear();
+                if (s1) s1->processBlock (a, midi);
+                if (s2) s2->processBlock (b, midi);
+                room->processBlock (r, midi);
+                if (s1) for (int t = 0; t < 512; ++t) es += a.getSample (0, t) * a.getSample (0, t);
+                if (k > blocks / 2) for (int t = 0; t < 512; ++t) e += r.getSample (0, t) * r.getSample (0, t);
+            }
+            return std::make_pair (10 * std::log10 (e / (blocks / 2 * 512) + 1e-12), 10 * std::log10 (es / (blocks * 512) + 1e-12));
+        };
+        for (int k = 0; k < 100; ++k) { juce::MessageManager::getInstance()->runDispatchLoopUntil (100); auto q = run (nullptr, nullptr, 2); (void) q; if (k > 30) break; }
+        auto none = run (nullptr, nullptr, 60);
+        auto one = run (src.get(), nullptr, 60);
+        auto both = run (src.get(), legacy.get(), 60);
+        std::printf ("room output: no source %.1f dB | Chorochronos Source %.1f dB (its track out %.1f dB) | + legacy ARS Spatial %.1f dB\n",
+                     none.first, one.first, one.second, both.first);
+        for (auto* p : { src.get(), room.get(), legacy.get() }) p->releaseResources();
+        src.reset(); room.reset(); legacy.reset();
+        std::printf ("unloaded cleanly\n");
+        return 0;
+    }
+    if (std::getenv ("ARS_FEATTEST"))   // height, air absorption, Doppler, per-source OSC, drawn path
+    {
+        const double fs = 48000.0; const int B = 512;
+        ARSProcessor src, room;
+        setP (room, "role", 1.0f);
+        room.syncRole(); src.syncRole();
+        src.prepareToPlay (fs, B); room.prepareToPlay (fs, B);
+        if (! room.waitForModel (60000)) { std::printf ("model not ready\n"); return 1; }
+        juce::AudioProcessor::TrackProperties tp; tp.name = juce::String ("Bongo Hi");
+        src.updateTrackProperties (tp);
+        src.tickForTesting();
+        auto P = [&] (ARSProcessor& q, const char* id) { return q.apvts.getRawParameterValue (id)->load(); };
+        auto osc = [&] (juce::OSCMessage m) { room.oscForTesting (m); };
+        // --- OSC
+        osc (juce::OSCMessage ("/ars/source/Bongo_Hi/xyz", 3.0f, -4.0f, 2.5f));
+        std::printf ("osc xyz by name   -> x %.2f y %.2f z %.2f (want 3 -4 2.5)\n", P (src, "x"), P (src, "y"), P (src, "z"));
+        const int num = src.slotIndex() + 1;
+        osc (juce::OSCMessage (juce::OSCAddressPattern ("/ars/source/" + juce::String (num) + "/polar"), 90.0f, 5.0f));
+        std::printf ("osc polar by slot -> x %.2f y %.2f (want 5 0)\n", P (src, "x"), P (src, "y"));
+        osc (juce::OSCMessage ("/ars/source/bongo_hi/gain", -6.0f));
+        std::printf ("osc gain          -> %.1f dB (want -6)\n", P (src, "gain"));
+        setP (src, "gain", 0.0f);
+
+        juce::AudioBuffer<float> sb (2, B), rb (2, B);
+        juce::MidiBuffer midi; juce::Random rnd (3);
+        auto run = [&] (int blocks, std::function<void (int)> perBlock, std::function<float (int64_t)> sig, std::vector<float>* outL)
+        {
+            int64_t n0 = 0;
+            for (int k = 0; k < blocks; ++k)
+            {
+                if (perBlock) perBlock (k);
+                for (int t = 0; t < B; ++t) { float v = sig (n0 + t); sb.setSample (0, t, v); sb.setSample (1, t, v); }
+                n0 += B;
+                rb.clear();
+                src.processBlock (sb, midi);
+                room.processBlock (rb, midi);
+                if (outL) for (int t = 0; t < B; ++t) outL->push_back (rb.getSample (0, t));
+            }
+        };
+        auto noise = [&] (int64_t) { return (rnd.nextFloat() * 2 - 1) * 0.05f; };
+        // --- air absorption: treble/total ratio for a source 9 m away, air 0 vs 1 (speaker pair 5-6 raw feeds)
+        auto hfRatio = [&] (float air)
+        {
+            setP (room, "air", air); setP (room, "mode", 3.0f);   // Speakers 5-6
+            setP (src, "x", -9.0f); setP (src, "y", 2.8f); setP (src, "z", 1.8f);
+            std::vector<float> o;
+            run (60, nullptr, noise, &o);
+            double hf = 0, tot = 0; float prev = 0;
+            for (size_t i = o.size() / 2; i < o.size(); ++i) { const float d = o[i] - prev; prev = o[i]; hf += d * d; tot += o[i] * o[i]; }
+            return 10 * std::log10 (hf / tot);
+        };
+        const double a0 = hfRatio (0.0f), a1 = hfRatio (1.0f);
+        std::printf ("air: treble balance %.1f dB (air 0) -> %.1f dB (air 1)\n", a0, a1);
+        setP (room, "air", 0.0f);
+        // --- Doppler: 1 kHz sine, source moving away at 10 m/s (speakers 5-6 raw feed)
+        auto pitch = [&] (float dop)
+        {
+            setP (room, "doppler", dop);
+            int64_t ph = 0;
+            auto sine = [&] (int64_t i) { (void) ph; return 0.2f * std::sin (juce::MathConstants<float>::twoPi * 1000.0f * (float) i / (float) fs); };
+            std::vector<float> o;
+            run (94, [&] (int k) { const float d = 2.0f + 10.0f * (float) (k * B) / (float) fs; setP (src, "x", -d); setP (src, "y", 0.0f); }, sine, &o);
+            int zc = 0; const size_t a = o.size() / 3, b = o.size() - 1;
+            for (size_t i = a; i < b; ++i) if (o[i] <= 0 && o[i + 1] > 0) ++zc;
+            return zc * fs / (double) (b - a);
+        };
+        std::printf ("doppler: receding 10 m/s, 1 kHz -> %.0f Hz (off), %.0f Hz (on, expect ~971)\n", pitch (0.0f), pitch (1.0f));
+        setP (room, "doppler", 0.0f); setP (room, "mode", 0.0f);
+        // --- drawn path: square loop over 4 beats
+        src.setPath ({ { 0, -4, 4 }, { 1, 4, 4 }, { 2, 4, -4 }, { 3, -4, -4 }, { 4, -4, 4 } });
+        setP (src, "path", 1.0f); setP (src, "pathlen", 4.0f);
+        run (1, nullptr, noise, nullptr);
+        auto& S = Registry::get().slots[src.slotIndex()];
+        std::printf ("path: beat %.2f -> source at (%.2f, %.2f)\n", src.songBeat(), S.x.load(), S.y.load());
+        auto r = src.setScript ("function pos(t, beat) { var p = path(beat + 1); return { x: p.x, y: p.y, z: 4 }; }");
+        run (1, nullptr, noise, nullptr);
+        std::printf ("script path(beat+1) + z: %s -> (%.2f, %.2f, z %.2f)\n", r.wasOk() ? "ok" : r.getErrorMessage().toRawUTF8(), S.x.load(), S.y.load(), S.z.load());
+        // --- height in direct mode renders (finite, non-silent)
+        setP (room, "monitor", 1.0f);
+        std::vector<float> o;
+        run (40, nullptr, noise, &o);
+        double e = 0; for (auto v : o) e += v * v;
+        std::printf ("direct mode with z=4: rms %.1f dB\n", 10 * std::log10 (e / o.size() + 1e-12));
         return 0;
     }
     if (std::getenv ("ARS_MIXTEST"))   // Live mixer link: 0 dB, then -12 dB, then muted, then link lost

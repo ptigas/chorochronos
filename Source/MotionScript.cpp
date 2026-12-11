@@ -2,15 +2,16 @@
 
 juce::String MotionScript::defaultCode()
 {
-    return R"JS(// ARS motion script - live coded. Cmd+Enter to run.
+    return R"JS(// Chorochronos motion script - live coded. Cmd+Enter to run.
 // Called continuously; return where this source is right now.
 //   t    : seconds        beat : song position in beats (follows Live's transport)
 //   bpm  : tempo
 // Return { x, y } in metres (0,0 = audience centre, +y = front, +x = right)
-// and optionally spread (m), gain (dB), rolloff (dB).
+// and optionally z (height above the floor, m), spread (m), gain (dB), rolloff (dB).
 // Helpers: TAU, mix, clamp, fract, smoothstep, noise(x), polar(r, angle),
 //          orbit(beat, radius, beatsPerTurn, phase), speaker(n),
-//          hop(beat, [speakers], beatsEach), glide(beat, [speakers], beatsEach)
+//          hop(beat, [speakers], beatsEach), glide(beat, [speakers], beatsEach),
+//          path(beat) - the path drawn on the map ({x, y}, or null if none)
 
 function pos(t, beat, bpm) {
   return orbit(beat, 4.5, 8);          // one clockwise turn every 2 bars
@@ -21,6 +22,7 @@ function pos(t, beat, bpm) {
   // var p = orbit(beat, 3 + 2 * Math.sin(TAU * beat / 32), -4);      // breathing counter-clockwise spiral
   // return { x: p.x, y: p.y, spread: 0.5 + noise(t) * 0.4 };
   // return { x: 6 * noise(t * 0.3), y: 5 * noise(t * 0.3 + 17) };   // wandering
+  // var p = orbit(beat, 4, 16); return { x: p.x, y: p.y, z: 1.2 + 2 * fract(beat / 16) }; // rising helix
 }
 )JS";
 }
@@ -52,14 +54,23 @@ function glide(beat, list, each) {
   var a = speaker(list[((k % n) + n) % n]), b = speaker(list[(((k + 1) % n) + n) % n]);
   return { x: mix(a.x, b.x, u), y: mix(a.y, b.y, u) };
 }
+function path(beat) {   // PATH = { beats: loop length, p: [[t 0..1, x, y], ...] }
+  if (!PATH || PATH.p.length < 2) return null;
+  var p = PATH.p, u = fract(beat / PATH.beats), lo = 0, hi = p.length - 1;
+  if (u <= p[0][0]) return { x: p[0][1], y: p[0][2] };
+  if (u >= p[hi][0]) return { x: p[hi][1], y: p[hi][2] };
+  while (hi - lo > 1) { var m = (lo + hi) >> 1; if (p[m][0] <= u) lo = m; else hi = m; }
+  var w = (u - p[lo][0]) / Math.max(1e-9, p[hi][0] - p[lo][0]);
+  return { x: mix(p[lo][1], p[hi][1], w), y: mix(p[lo][2], p[hi][2], w) };
+}
 )JS";
 }
 
-juce::Result MotionScript::compile (const juce::String& userCode, const Layout& lay)
+juce::Result MotionScript::compile (const juce::String& userCode, const Layout& lay, const juce::String& pathDecl)
 {
     auto e = std::make_unique<juce::JavascriptEngine>();
     e->maximumExecutionTime = juce::RelativeTime::seconds (1.0);
-    auto r = e->execute (prelude (lay) + "\n" + userCode);
+    auto r = e->execute (prelude (lay) + "\n" + pathDecl + "\n" + userCode);
     if (r.wasOk())
     {
         // must define pos(); try one call
@@ -101,14 +112,16 @@ bool MotionScript::eval (double t, double beat, double bpm, Out& out)
     out = Out{};
     if (v.isArray() && v.size() >= 2)
         out.hasXY = num (v[0], out.x) && num (v[1], out.y);
-    else if (v.isObject())
+    if (v.isArray() && v.size() >= 3) out.hasZ = num (v[2], out.z);
+    if (v.isObject())
     {
         out.hasXY = num (v.getProperty ("x", {}), out.x) && num (v.getProperty ("y", {}), out.y);
+        out.hasZ = num (v.getProperty ("z", {}), out.z);
         out.hasSpread = num (v.getProperty ("spread", {}), out.spread);
         out.hasGain = num (v.getProperty ("gain", {}), out.gainDb);
         out.hasRolloff = num (v.getProperty ("rolloff", {}), out.rolloff);
     }
-    return out.hasXY || out.hasSpread || out.hasGain || out.hasRolloff;
+    return out.hasXY || out.hasZ || out.hasSpread || out.hasGain || out.hasRolloff;
 }
 
 juce::String MotionScript::lastError() const

@@ -27,7 +27,7 @@ namespace
 {
 juce::File tlsDir()
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("ARS Spatial").getChildFile ("tls");
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Chorochronos").getChildFile ("tls");
 }
 
 juce::String mbedErr (int code)
@@ -126,8 +126,8 @@ struct PhoneServer::Impl
             mbedtls_x509write_crt_set_md_alg (&crt, MBEDTLS_MD_SHA256);
             mbedtls_x509write_crt_set_subject_key (&crt, &k);
             mbedtls_x509write_crt_set_issuer_key (&crt, &k);
-            mbedtls_x509write_crt_set_subject_name (&crt, "CN=ARS Spatial head tracker");
-            mbedtls_x509write_crt_set_issuer_name (&crt, "CN=ARS Spatial head tracker");
+            mbedtls_x509write_crt_set_subject_name (&crt, "CN=Chorochronos head tracker");
+            mbedtls_x509write_crt_set_issuer_name (&crt, "CN=Chorochronos head tracker");
             unsigned char serial[8];
             mbedtls_ctr_drbg_random (&drbg, serial, sizeof (serial));
             serial[0] &= 0x7f;

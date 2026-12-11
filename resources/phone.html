@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>ARS head tracker</title>
+<title>Chorochronos head tracker</title>
 <style>
   :root { color-scheme: dark; }
   html, body { margin: 0; height: 100%; background: #111215; color: #d8dbe2; font: 16px -apple-system, system-ui, sans-serif; }
@@ -24,7 +24,7 @@
 </style>
 </head>
 <body>
-  <h1>ARS head tracker</h1>
+  <h1>Chorochronos head tracker</h1>
   <div id="status">tap Start</div>
   <canvas id="c" width="1040" height="1040"></canvas>
   <div id="nums">yaw 0&deg; &nbsp; pitch 0&deg; &nbsp; roll 0&deg;</div>
@@ -86,7 +86,7 @@ function sendYpr() {
   if (!running || inflight) return;
   inflight = true;
   fetch("/ypr", { method: "POST", body: ypr.map(v => v.toFixed(2)).join(" ") })
-    .then(r => { if (r.ok) { lastOk = performance.now(); setStatus("connected to ARS Spatial", "ok"); } })
+    .then(r => { if (r.ok) { lastOk = performance.now(); setStatus("connected to Chorochronos Room", "ok"); } })
     .catch(() => setStatus("plugin not reachable - is the Room open in Live?", "bad"))
     .finally(() => { inflight = false; });
 }

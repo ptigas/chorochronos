@@ -2,23 +2,23 @@
 
 *χωρόχρονος — space-time.*
 
-An AU / VST3 plugin for composing spatial music for a **fixed loudspeaker array** (e.g. a 16-channel concert
+AU / VST3 plugins for composing spatial music for a **fixed loudspeaker array** (e.g. a 16-channel concert
 setup) inside your DAW, and for **hearing that array on headphones** from any seat in the venue.
 
 Built for an acousmatic piece for a 16-loudspeaker room; the speaker layout is a JSON file, so any array works.
 
 ![Room view](docs/room.png)
 
-![roles](https://img.shields.io/badge/roles-Source%20%2F%20Room-3c78d8) ![formats](https://img.shields.io/badge/formats-AU%20%7C%20VST3-555)
+![plugins](https://img.shields.io/badge/plugins-Source%20%2F%20Room-3c78d8) ![formats](https://img.shields.io/badge/formats-AU%20%7C%20VST3-555)
 
 ## How it works
 
-One plugin, two roles (all instances share memory inside the host process):
+Two plugins that talk to each other inside the host process:
 
-- **Source** – put it last on every track you want to place in space. It takes the track's audio (mono sum) and
-  hands it to the Room. Parameters: X, Y (metres), Spread, Rolloff, Gain — all automatable — or a live-coded
-  JavaScript motion script.
-- **Room** – put one on the Master. It pans every Source onto the loudspeakers with **DBAP** (distance-based
+- **Chorochronos Source** – put it last on every track you want to place in space. It takes the track's audio
+  (mono sum) and hands it to the Room. Parameters: X, Y, Height (metres), Spread, Rolloff, Gain — all
+  automatable — or a live-coded JavaScript motion script, or OSC.
+- **Chorochronos Room** – put one on the Master. It pans every Source onto the loudspeakers with **DBAP** (distance-based
   amplitude panning), then either
   - renders every loudspeaker as a point source in the room to **binaural headphones** (HRTF), relative to a
     listener you can move and turn, or
@@ -31,6 +31,13 @@ One plugin, two roles (all instances share memory inside the host process):
  track ─ [Source] ─┘    DBAP → N speakers  └─► N-channel WAV recording
  normal tracks ───────────────────(dry)────► headphones
 ```
+
+Distance shapes the sound in three ways (Room → DISTANCE): level (*Law*, *Near*, *Curve*), **Air** (distant
+sources lose treble) and **Doppler** (propagation delay, so a moving source bends in pitch; off by default so
+rhythm stays tight). They are part of the speaker feeds, so the recording and the concert carry them too.
+
+*ARS Spatial*, the earlier single plugin with a Role menu, is still built so older Live sets open and play; it
+shares the bus with the new plugins. Use Source / Room for new work.
 
 ## Monitor modes (headphones)
 
@@ -48,7 +55,7 @@ Sources normally swallow their track's audio, so Live's faders and meters do not
 1. Copy `live/Chorochronos` to `~/Music/Ableton/User Library/Remote Scripts/` (Windows: `Documents\Ableton\User Library\Remote Scripts\`) and restart Live.
 2. Settings > Link, Tempo & MIDI > Control Surface: **Chorochronos** (no MIDI ports needed).
 
-The script finds every track with ARS Spatial in the Source role, sets its output to **Sends Only** and sends its fader, mute and solo (group tracks included) to the Room over OSC (`/ars/mix <track name> <dB> <audible>`, UDP 9000). The Room applies them to that source, and each track's meter shows the source's level. The Room status shows LIVE MIXER LINK ON. If the script stops, the link times out after 3 s and Sources go back to swallowing their audio.
+The script finds every track with Chorochronos Source, sets its output to **Sends Only** and sends its fader, mute and solo (group tracks included) to the Room over OSC (`/choro/mix <track name> <dB> <audible>`, UDP 9000). The Room applies them to that source, and each track's meter shows the source's level. The Room status shows LIVE MIXER LINK ON. If the script stops, the link times out after 3 s and Sources go back to swallowing their audio.
 
 ## Headphone rendering
 
@@ -93,6 +100,21 @@ warning once). OSC `/ypr` (degrees) on UDP 9000 is also accepted, e.g. from othe
 On macOS the server uses Network.framework; on Windows/Linux it uses Mbed TLS (fetched at configure time),
 which also generates the certificate.
 
+## OSC control of sources
+
+The Room listens on UDP port 9000 (same machine or network). Address a Source by its slot number (shown in the
+Source window) or its track name, with spaces written as `_`:
+
+```
+/choro/source/3/xyz            x y z        metres
+/choro/source/Bongo_1/polar    az dist [z]  azimuth in degrees, 0 = front, clockwise
+/choro/source/3/x  .../y  .../z  .../xy  .../spread  .../gain  .../rolloff
+/choro/source/3/script  1|0                 turn the motion script on / off
+```
+
+OSC moves the Source's own parameters, so Live shows the movement and can record it as automation. A running
+motion script overrides them.
+
 ## Updates
 
 The plugin checks GitHub releases at most once a day (turn off with *Auto-check updates*; click the version
@@ -132,9 +154,9 @@ embedded `.arshrtf` format.
 
 ## Notes
 
-- Mute / solo / faders of Source tracks don't affect the Room (audio is taken inside the plugin); use the
-  Source's Gain, stop the clip, or bypass the plugin.
-- Use a single format (VST3 *or* AU) for all instances, and one Room per project (a Room on the Master wins).
+- Without the Live mixer link, mute / solo / faders of Source tracks don't affect the Room (audio is taken inside
+  the plugin); use the Source's Gain, stop the clip, or bypass the plugin.
+- One Room per project (a Room on the Master wins). VST3 and AU instances can be mixed.
 - The Source → Room hand-off adds ~12 ms of latency.
 
 ## Licence

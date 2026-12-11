@@ -1,5 +1,5 @@
 {
-  "name": "Ars Electronica - Forum Wallis 2024 (16ch)",
+  "name": "16-channel hall (default)",
   "notes": [
     "Coordinates in metres. Origin = centre of the audience area. +x = right, +y = towards the front (speakers 1/2), z = height above floor.",
     "Positions were measured off the schematic drawing at 1 px = 1 cm and mirrored to be symmetric. THE SCALE IS A GUESS:",

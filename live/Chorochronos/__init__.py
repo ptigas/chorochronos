@@ -1,9 +1,9 @@
-# Chorochronos - Live control-surface script for ARS Spatial.
+# Chorochronos - Live control-surface script.
 #
-# Links Live's mixer to the spatialiser: for every track that holds an
-# "ARS Spatial" device in the Source role it sends the track's fader (dB) and
-# whether it is audible (mute / solo, group tracks included) to the Room over
-# OSC (/ars/mix <name> <dB> <audible>, 127.0.0.1:9000, ~10x per second).
+# Links Live's mixer to the spatialiser: for every track that holds a
+# "Chorochronos Source" device it sends the track's fader (dB) and whether it
+# is audible (mute / solo, group tracks included) to Chorochronos Room over
+# OSC (/choro/mix <name> <dB> <audible>, 127.0.0.1:9000, ~10x per second).
 # Those tracks are switched to output "Sends Only": the Room renders them, and
 # Live's meter on each track shows that source's level.
 #
@@ -18,7 +18,8 @@ import struct
 from _Framework.ControlSurface import ControlSurface
 
 HOST, PORT = "127.0.0.1", 9000
-DEVICE_NAME = "ARS Spatial"
+SOURCE_NAMES = ("chorochronos source",)
+LEGACY_NAME = "ars spatial"   # the earlier combined plugin: a Source when its Role is Source
 
 
 def _pad(b):
@@ -39,8 +40,10 @@ def _db(param):
 
 
 def _is_source(device):
-    if DEVICE_NAME.lower() not in (device.name or "").lower() and \
-       DEVICE_NAME.lower() not in (getattr(device, "class_display_name", "") or "").lower():
+    names = ((device.name or "") + " " + (getattr(device, "class_display_name", "") or "")).lower()
+    if any(n in names for n in SOURCE_NAMES):
+        return True
+    if LEGACY_NAME not in names:
         return False
     for p in device.parameters:
         if p.name == "Role":
@@ -53,8 +56,8 @@ class Chorochronos(ControlSurface):
         ControlSurface.__init__(self, c_instance)
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._routed = set()
-        self.log_message("Chorochronos: mixer link to ARS Spatial on udp %d" % PORT)
-        self.show_message("Chorochronos: Live mixer -> ARS Spatial")
+        self.log_message("Chorochronos: mixer link to Chorochronos Room on udp %d" % PORT)
+        self.show_message("Chorochronos: Live mixer -> Chorochronos Room")
 
     def disconnect(self):
         try:
@@ -99,7 +102,7 @@ class Chorochronos(ControlSurface):
                     db += _db(g.mixer_device.volume)
                     audible = audible and not g.mute and not getattr(g, "muted_via_solo", False)
                     g = g.group_track if g.is_grouped else None
-                self._sock.sendto(_osc("/ars/mix", t.name, max(db, -70.0), audible), (HOST, PORT))
+                self._sock.sendto(_osc("/choro/mix", t.name, max(db, -70.0), audible), (HOST, PORT))
         except Exception as e:
             self.log_message("Chorochronos: %s" % e)
 

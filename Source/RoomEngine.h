@@ -21,6 +21,8 @@ struct RoomParams
     float distRef = 2.0f;              // distance (m) at which a source plays at 0 dB
     float distCurve = 1.0f;            // 1 = power law; > 1 = fall-off accelerates with distance
     float rearShadow = 0.5f;           // extra high-frequency loss for sources behind the head (0..1)
+    float air = 0.0f;                  // air absorption: high-frequency loss with distance (0..1)
+    float doppler = 0.0f;              // 0 = no propagation delay, 1 = physical (pitch shift when moving)
     bool headphoneEq = true;
     bool direct = false;               // headphones: render sources directly instead of through the speaker array
     int mode = 0;                      // 0 = headphones (HRTF), k = raw feeds of speaker pair (2k-1, 2k)
@@ -41,7 +43,7 @@ public:
     void write (const float* const* data, int numSamples);   // audio thread
 
 private:
-    juce::TimeSliceThread thread { "ARS recorder" };
+    juce::TimeSliceThread thread { "Chorochronos recorder" };
     std::vector<std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter>> writers;
     juce::SpinLock lock;
     std::atomic<bool> recording { false };
@@ -106,6 +108,9 @@ private:
         std::vector<float> dline;   // direct monitoring: the source's own (gain-applied) signal
         int silentBlocks = 1 << 20;
         float prevMix = 1.0f;
+        float airZ = 0.0f, prevAirA = -1.0f;   // air absorption one-pole
+        std::vector<float> pdl;                 // propagation (Doppler) delay line
+        float prevDop = 0.0f;
     };
 
     void pullSource (int slot, float* dst, int n);
@@ -114,8 +119,9 @@ public:
     static float distanceGainDb (float d, float law, float ref, float curve);
 private:
     float sourceGain (const SourceSlot& s, const RoomParams& p) const;
-    void renderVSrc (VSrc&, float bx, float by, float bz, const std::vector<float>& dl, bool speakerModel,
+    void renderVSrc (VSrc&, float bx, float by, float bz, const std::vector<float>& dl, float delayOffset,
                      const RoomParams&, int n, float* outL, float* outR, const float rot[9]);
+    float centreDist (const SourceSlot& s) const;
 
     double fs = 48000;
     int maxBlock = 512;
