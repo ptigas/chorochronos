@@ -60,6 +60,7 @@ int Registry::acquire (void* owner, void (*setParamFn) (void*, const char*, floa
             s.gesture = gestureFn;
             s.setName ("Source " + juce::String (i + 1));
             s.mixTime.store (0.0);
+            s.kind.store (0);
             s.generation.fetch_add (1);
             s.active.store (1);
             return i;

@@ -95,11 +95,13 @@ set(ARS_SOURCES
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/EditorServer.cpp
+    Source/Emitter.cpp
     ${ARS_PHONE_SERVER})
 
 # One code base, three plugins:
 #   Chorochronos Source - on every track that should be placed in the room (role fixed)
 #   Chorochronos Room   - on the Master: renders the 16 speaker feeds / headphone monitor (role fixed)
+#   Chorochronos Scatter / Ring - spatial effects: many moving voices on the same bus
 #   ARS Spatial         - the earlier combined plugin with a role menu, kept so old Live sets still open
 # All of them share one bus inside the host process (see Registry.h).
 function(choro_plugin target product company bundle mfr code role description)
@@ -149,6 +151,10 @@ choro_plugin(ChoroSource "Chorochronos Source" "Chorochronos" "org.chorochronos.
              "Places this track in the Chorochronos room")
 choro_plugin(ChoroRoom "Chorochronos Room" "Chorochronos" "org.chorochronos.room" Chrn Croo 1
              "Chorochronos speaker-array renderer with HRTF headphone monitoring")
+choro_plugin(ChoroScatter "Chorochronos Scatter" "Chorochronos" "org.chorochronos.scatter" Chrn Cscr 2
+             "Granular spatial delay: grains fly out as particles into the Chorochronos room")
+choro_plugin(ChoroRing "Chorochronos Ring" "Chorochronos" "org.chorochronos.ring" Chrn Crng 3
+             "Puts the sound on a ring of voices around the audience")
 choro_plugin(ARSSpatial "ARS Spatial" "ARS" "org.ars.spatial" Arsx Arsp -1
              "Legacy combined Chorochronos plugin")
 
@@ -157,7 +163,7 @@ juce_add_console_app(ARSRenderTest PRODUCT_NAME "ars_render_test")
 target_include_directories(ARSRenderTest PRIVATE ${MYSOFA_INCLUDES} third_party/qrcodegen/cpp)
 target_link_libraries(ARSRenderTest PRIVATE ${ARS_PLATFORM_LIBS} ${ARS_ZLIB_LINK})
 target_sources(ARSRenderTest PRIVATE test/render_test.cpp Source/Layout.cpp Source/Hrtf.cpp Source/HeadphoneEq.cpp Source/MotionScript.cpp Source/Updater.cpp ${ARS_PHONE_SERVER} third_party/qrcodegen/cpp/qrcodegen.cpp Source/Registry.cpp
-    Source/RoomEngine.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/EditorServer.cpp)
+    Source/RoomEngine.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/EditorServer.cpp Source/Emitter.cpp)
 target_compile_definitions(ARSRenderTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="Chorochronos" CHORO_ROLE=-1 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 ARS_VERSION="${PROJECT_VERSION}")
 target_link_libraries(ARSRenderTest PRIVATE ARSData mysofa-static juce::juce_osc juce::juce_javascript juce::juce_cryptography juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags)

@@ -203,6 +203,14 @@ void MapView::paint (juce::Graphics& g)
             if (s.active.load() == 0) continue;
             const auto p = toScreen (s.x.load(), s.y.load());
             const float lv = levelNorm (s.level.load());
+            if (s.kind.load() == 1)   // a voice of Scatter / Ring: a particle, brighter while it sounds
+            {
+                if (lv < 0.05f) continue;
+                const float r = 1.5f + 3.5f * lv;
+                g.setColour (accent.withAlpha (0.35f + 0.65f * lv));
+                g.fillEllipse (p.x - r, p.y - r, 2 * r, 2 * r);
+                continue;
+            }
             const bool mine = i == proc.slotIndex();
             const auto col = mine ? accent : fg;
             const float sr = s.spread.load() * sc;
@@ -261,7 +269,7 @@ int MapView::sourceAt (juce::Point<float> sp) const
     for (int i = 0; i < Registry::kMaxSources; ++i)
     {
         auto& s = reg.slots[i];
-        if (s.active.load() == 0) continue;
+        if (s.active.load() == 0 || s.kind.load() != 0) continue;
         const float d = toScreen (s.x.load(), s.y.load()).getDistanceFrom (sp);
         if (d < bestD) { bestD = d; best = i; }
     }

@@ -103,7 +103,7 @@ Those files are what you play back in the venue.
 
 ## How it works
 
-Two plugins that talk to each other inside the host process:
+Plugins that talk to each other inside the host process (plus the effects below):
 
 - **Chorochronos Source** – put it last on every track you want to place in space. It takes the track's audio
   (mono sum) and hands it to the Room. Parameters: X, Y, Height (metres), Spread, Rolloff, Gain — all
@@ -137,6 +137,33 @@ shares the bus with the new plugins. Use Source / Room for new work.
   (ear height), with no speakers in between. Same distance, reflections, head tracking and front/back cues.
 
 Recording and the speaker-pair outputs always carry the speaker feeds.
+
+## Spatial effects: Scatter and Ring
+
+Two more plugins feed the Room the same way as Chorochronos Source, but as many moving voices (each voice is a
+point the Room renders onto the speakers, into the recording and into the headphone monitor).
+
+![Scatter](docs/scatter.png)
+
+**Chorochronos Scatter** is a granular delay / reverb. Grains of the input are emitted as particles that fly
+outward from an origin, like radioactive decay: a grain heard later has been flying longer, so the echoes spread
+further and further into the hall.
+
+- **Density** (grains per second), **Size**, **Pitch** jitter, **Voices** (how many particles can sound at once).
+- **Scatter** time (how far back grains are taken from) and **Feedback** (grains are fed back, so the cloud
+  regenerates into a long tail).
+- **Start R** (where particles are born around the origin), **Speed** (m/s), **Vertical** (0 = flat, 1 = a sphere).
+- Drag on the map to move the origin. Works well on a return track as a send effect.
+
+![Ring](docs/ring.png)
+
+**Chorochronos Ring** puts the sound on a ring of decorrelated voices around the audience. At **Radius** 0 it is
+one point in the middle; open it up and the sound moves out to the periphery. **Spin** turns the ring,
+**Diffusion** decorrelates the voices (0 = the same signal everywhere), **Height** lifts it.
+
+Both have **Keep Level**: 1 cancels the Room's distance law for their voices, so moving out changes the image
+but not the loudness (Ring's default); 0 lets voices fade with distance like any source (Scatter's default).
+The Live mixer link works for them too (also on return tracks); their own track output is always silent.
 
 ## Ambisonics (AmbiX)
 

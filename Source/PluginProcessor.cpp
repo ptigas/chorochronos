@@ -817,4 +817,6 @@ void ARSProcessor::setStateInformation (const void* data, int size)
     }
 }
 
+#if ! defined (CHORO_ROLE) || CHORO_ROLE < 2
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new ARSProcessor(); }
+#endif

@@ -18,7 +18,7 @@ import struct
 from _Framework.ControlSurface import ControlSurface
 
 HOST, PORT = "127.0.0.1", 9000
-SOURCE_NAMES = ("chorochronos source",)
+SOURCE_NAMES = ("chorochronos source", "chorochronos scatter", "chorochronos ring")
 LEGACY_NAME = "ars spatial"   # the earlier combined plugin: a Source when its Role is Source
 
 
@@ -67,12 +67,13 @@ class Chorochronos(ControlSurface):
         ControlSurface.disconnect(self)
 
     def _sources(self):
-        for t in self.song().tracks:
-            try:
-                if any(_is_source(d) for d in t.devices):
-                    yield t
-            except Exception:
-                pass
+        for is_return, tracks in ((False, self.song().tracks), (True, self.song().return_tracks)):
+            for t in tracks:
+                try:
+                    if any(_is_source(d) for d in t.devices):
+                        yield t, is_return
+                except Exception:
+                    pass
 
     def _route(self, t):
         key = id(t) if not hasattr(t, "_live_ptr") else t._live_ptr
@@ -93,11 +94,12 @@ class Chorochronos(ControlSurface):
     def update_display(self):
         ControlSurface.update_display(self)
         try:
-            for t in self._sources():
-                self._route(t)
+            for t, is_return in self._sources():
+                if not is_return:   # returns can't go to "Sends Only"; Scatter / Ring keep them silent themselves
+                    self._route(t)
                 db = _db(t.mixer_device.volume)
                 audible = not t.mute and not getattr(t, "muted_via_solo", False)
-                g = t.group_track if t.is_grouped else None
+                g = t.group_track if getattr(t, "is_grouped", False) else None
                 while g is not None:          # group faders / mutes still apply
                     db += _db(g.mixer_device.volume)
                     audible = audible and not g.mute and not getattr(g, "muted_via_solo", False)

@@ -31,6 +31,7 @@ struct SourceSlot
     // Live mixer link: the track's fader (linear, 0 when muted / not soloed), last update time
     std::atomic<float> mix { 1.0f };
     std::atomic<double> mixTime { 0.0 };
+    std::atomic<int> kind { 0 };   // 0 = a track's source, 1 = a voice of an effect (Scatter grain, Ring voice)
 
     // guarded by Registry::Lock
     char name[64] {};
@@ -55,7 +56,7 @@ struct LayoutPod
 
 struct Registry
 {
-    static constexpr int kAbi = 4;
+    static constexpr int kAbi = 5;
     static constexpr int kMaxSources = 64;
     static Registry& get();
 

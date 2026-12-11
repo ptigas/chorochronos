@@ -1,3 +1,4 @@
+#include <set>
 #include <array>
 #include <tuple>
 #include <functional>
@@ -5,6 +6,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/Emitter.h"
 #include "../Source/Updater.h"
 
 static void setP (ARSProcessor& p, const char* id, float v)
@@ -124,6 +126,30 @@ int main (int argc, char** argv)
         for (int blk = 0; blk < 20; ++blk) { rb.clear(); for (auto& sp : srcs) { for (int t = 0; t < B; ++t) { const float v = (rnd.nextFloat() * 2 - 1) * 0.2f; sb.setSample (0, t, v); sb.setSample (1, t, v); } sp->processBlock (sb, midi); } room.processBlock (rb, midi); }
         room.tickForTesting();
         snap (room, "room_direct.png");
+        {
+            EmitterProcessor sc (EmitterProcessor::Kind::scatter), rg (EmitterProcessor::Kind::ring);
+            juce::AudioProcessor::TrackProperties tps; tps.name = juce::String ("Bongo cloud"); sc.updateTrackProperties (tps);
+            juce::AudioProcessor::TrackProperties tpr; tpr.name = juce::String ("Drone ring"); rg.updateTrackProperties (tpr);
+            for (auto* e : { &sc, &rg }) { e->prepareToPlay (fs, B); e->tickForTesting(); }
+            for (int blk = 0; blk < 120; ++blk)
+            {
+                for (int t = 0; t < B; ++t) { const float v = (rnd.nextFloat() * 2 - 1) * 0.3f; sb.setSample (0, t, v); sb.setSample (1, t, v); }
+                sc.processBlock (sb, midi);
+                for (int t = 0; t < B; ++t) { const float v = (rnd.nextFloat() * 2 - 1) * 0.3f; sb.setSample (0, t, v); sb.setSample (1, t, v); }
+                rg.processBlock (sb, midi);
+                rb.clear(); room.processBlock (rb, midi);
+            }
+            auto snapE = [&] (EmitterProcessor& e, const juce::String& file)
+            {
+                std::unique_ptr<juce::AudioProcessorEditor> ed (e.createEditor());
+                auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+                juce::File f (juce::String (snapDir) + "/" + file); f.deleteFile();
+                juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os);
+                std::printf ("wrote %s\n", f.getFullPathName().toRawUTF8());
+            };
+            snapE (sc, "scatter.png");
+            snapE (rg, "ring.png");
+        }
         return 0;
     }
     if (auto* secs = std::getenv ("ARS_PHONE_TEST"))   // run only the phone server for N seconds
@@ -226,6 +252,32 @@ int main (int argc, char** argv)
             if (inst == nullptr) std::printf ("could not load %s: %s\n", name.toRawUTF8(), err.toRawUTF8());
             return inst;
         };
+        if (std::getenv ("ARS_HOSTFX"))   // the effects as built plugins -> the built Room
+        {
+            auto room = load ("Chorochronos Room.vst3"), scat = load ("Chorochronos Scatter.vst3"), ring = load ("Chorochronos Ring.vst3");
+            if (! room || ! scat || ! ring) return 1;
+            for (auto* p : { room.get(), scat.get(), ring.get() }) { p->enableAllBuses(); p->prepareToPlay (48000.0, 512); }
+            for (int k = 0; k < 40; ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            juce::AudioBuffer<float> a (2, 512), r (2, 512); juce::MidiBuffer midi; juce::Random rnd (2);
+            auto run = [&] (juce::AudioPluginInstance* fx)
+            {
+                double e = 0, trackOut = 0;
+                for (int k = 0; k < 200; ++k)
+                {
+                    for (int c = 0; c < 2; ++c) for (int t = 0; t < 512; ++t) a.setSample (c, t, (rnd.nextFloat() * 2 - 1) * 0.2f);
+                    r.clear();
+                    if (fx) { fx->processBlock (a, midi); trackOut += a.getRMSLevel (0, 0, 512); }
+                    room->processBlock (r, midi);
+                    if (k > 100) e += r.getRMSLevel (0, 0, 512) * r.getRMSLevel (0, 0, 512);
+                }
+                return std::make_pair (10 * std::log10 (e / 99 + 1e-12), trackOut);
+            };
+            const auto none = run (nullptr), s1 = run (scat.get()), r1 = run (ring.get());
+            std::printf ("built Room output: nothing %.1f dB | Scatter %.1f dB (its track out %.3f) | Ring %.1f dB (its track out %.3f)\n",
+                         none.first, s1.first, s1.second, r1.first, r1.second);
+            for (auto* p : { room.get(), scat.get(), ring.get() }) p->releaseResources();
+            return 0;
+        }
         auto src = load ("Chorochronos Source.vst3"), room = load ("Chorochronos Room.vst3"), legacy = load ("ARS Spatial.vst3");
         if (! src || ! room || ! legacy) return 1;
         std::printf ("loaded: %s / %s / %s\n", src->getName().toRawUTF8(), room->getName().toRawUTF8(), legacy->getName().toRawUTF8());
@@ -258,6 +310,128 @@ int main (int argc, char** argv)
         for (auto* p : { src.get(), room.get(), legacy.get() }) p->releaseResources();
         src.reset(); room.reset(); legacy.reset();
         std::printf ("unloaded cleanly\n");
+        return 0;
+    }
+    if (std::getenv ("ARS_FXSTRESS"))   // Scatter at the extremes: bounded, finite, CPU
+    {
+        const double fs = 48000.0; const int B = 256;
+        ARSProcessor room; setP (room, "role", 1.0f); room.syncRole(); room.prepareToPlay (fs, B); room.waitForModel (60000);
+        EmitterProcessor sc (EmitterProcessor::Kind::scatter);
+        auto setE = [] (EmitterProcessor& e, const char* id, float v) { auto* r = e.apvts.getParameter (id); r->setValueNotifyingHost (r->convertTo0to1 (v)); };
+        setE (sc, "voices", 32); setE (sc, "density", 150); setE (sc, "size", 400); setE (sc, "feedback", 0.92f); setE (sc, "pitch", 12); setE (sc, "time", 6);
+        sc.prepareToPlay (fs, B); sc.tickForTesting();
+        juce::AudioBuffer<float> eb (2, B), rb (2, B); juce::MidiBuffer midi; juce::Random rnd (3);
+        double peak = 0; bool finite = true; double busPeak = 0;
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        const int blocks = (int) (30.0 * fs / B);
+        double tFx = 0;
+        for (int k = 0; k < blocks; ++k)
+        {
+            for (int t = 0; t < B; ++t) { float v = (rnd.nextFloat() * 2 - 1) * 0.9f; eb.setSample (0, t, v); eb.setSample (1, t, v); }
+            const auto a = juce::Time::getMillisecondCounterHiRes();
+            sc.processBlock (eb, midi);
+            tFx += juce::Time::getMillisecondCounterHiRes() - a;
+            rb.clear(); room.processBlock (rb, midi);
+            for (int c = 0; c < 2; ++c) for (int t = 0; t < B; ++t) { const float v = rb.getSample (c, t); finite = finite && std::isfinite (v); peak = std::max (peak, (double) std::abs (v)); }
+            for (int v = 0; v < sc.voiceCount(); ++v) { auto& S = Registry::get().slots[sc.voiceSlot (v)]; const int64_t w = S.writePos.load(); for (int t = 0; t < B; ++t) busPeak = std::max (busPeak, (double) std::abs (S.ring[(w - B + t) & (SourceSlot::kRing - 1)])); }
+        }
+        std::printf ("30 s of loud noise, 32 voices, 150 grains/s, feedback 0.92: finite %s, voice peak %.2f, room peak %.2f, Scatter CPU %.1f%% of real time (total %.1f%%)\n",
+                     finite ? "yes" : "NO", busPeak, peak, tFx / 30000.0 * 100.0, (juce::Time::getMillisecondCounterHiRes() - t0) / 30000.0 * 100.0);
+        return 0;
+    }
+    if (std::getenv ("ARS_FXTEST"))   // Scatter and Ring through a Room
+    {
+        const double fs = 48000.0; const int B = 512;
+        ARSProcessor room;
+        setP (room, "role", 1.0f); room.syncRole(); room.prepareToPlay (fs, B);
+        if (! room.waitForModel (60000)) return 1;
+        setP (room, "room", 0.0f);
+        auto& reg = Registry::get();
+        auto setE = [] (EmitterProcessor& e, const char* id, float v) { auto* r = e.apvts.getParameter (id); r->setValueNotifyingHost (r->convertTo0to1 (v)); };
+        juce::AudioBuffer<float> eb (2, B), rb (2, B);
+        juce::MidiBuffer midi; juce::Random rnd (11);
+        // ---------- Scatter: a 50 ms burst, then silence
+        {
+            EmitterProcessor sc (EmitterProcessor::Kind::scatter);
+            sc.prepareToPlay (fs, B); sc.tickForTesting();
+            std::printf ("scatter: %d voices on the bus\n", sc.voiceCount());
+            for (float fb : { 0.0f, 0.6f })
+            {
+                setE (sc, "feedback", fb); setE (sc, "time", 1.0f); setE (sc, "density", 40.0f); setE (sc, "size", 120.0f); setE (sc, "speed", 6.0f); setE (sc, "radius", 0.5f);
+                sc.prepareToPlay (fs, B);   // clear the history
+                std::vector<double> env; float maxDist = 0; std::set<int> sounding;
+                const int blocks = (int) (6.0 * fs / B);
+                for (int k = 0; k < blocks; ++k)
+                {
+                    for (int t = 0; t < B; ++t) { float v = (k * B + t < (int) (0.05 * fs)) ? (rnd.nextFloat() * 2 - 1) * 0.5f : 0.0f; eb.setSample (0, t, v); eb.setSample (1, t, v); }
+                    sc.processBlock (eb, midi);
+                    rb.clear(); room.processBlock (rb, midi);
+                    double e = 0; for (int t = 0; t < B; ++t) e += rb.getSample (0, t) * rb.getSample (0, t) + rb.getSample (1, t) * rb.getSample (1, t);
+                    env.push_back (e / (2 * B));
+                    for (int v = 0; v < sc.voiceCount(); ++v)
+                    {
+                        auto& S = reg.slots[sc.voiceSlot (v)];
+                        if (S.level.load() > 1e-4f) { sounding.insert (v); maxDist = juce::jmax (maxDist, std::hypot (S.x.load() - 0.0f, S.y.load() - 3.0f)); }
+                    }
+                    if (eb.getMagnitude (0, 0, B) > 0.0f) std::printf ("   ERROR: track output not silent\n");
+                }
+                // when does the tail fall 40 dB below its peak?
+                double peak = 0; for (auto e : env) peak = std::max (peak, e);
+                int last = 0; for (int k = 0; k < (int) env.size(); ++k) if (env[k] > peak * 1e-4) last = k;
+                std::printf ("   feedback %.1f: %zu voices used, particles flew up to %.1f m from the origin, tail -40 dB after %.2f s\n",
+                             fb, sounding.size(), maxDist, (last + 1) * B / fs);
+            }
+        }
+        // ---------- Ring: 8 voices, radius 0 / 5 / 12, spin, decorrelation
+        {
+            EmitterProcessor ring (EmitterProcessor::Kind::ring);
+            ring.prepareToPlay (fs, B); ring.tickForTesting();
+            std::printf ("ring: %d voices on the bus\n", ring.voiceCount());
+            auto run = [&] (int blocks, double* outE)
+            {
+                double e = 0;
+                for (int k = 0; k < blocks; ++k)
+                {
+                    for (int t = 0; t < B; ++t) { float v = (rnd.nextFloat() * 2 - 1) * 0.1f; eb.setSample (0, t, v); eb.setSample (1, t, v); }
+                    ring.processBlock (eb, midi);
+                    rb.clear(); room.processBlock (rb, midi);
+                    if (k > blocks / 2) for (int t = 0; t < B; ++t) e += rb.getSample (0, t) * rb.getSample (0, t) + rb.getSample (1, t) * rb.getSample (1, t);
+                }
+                if (outE) *outE = e / (blocks / 2 * B * 2);
+            };
+            for (float R : { 0.0f, 5.0f, 12.0f })
+            {
+                setE (ring, "radius", R);
+                double e; run (40, &e);
+                float lmin = 1e9f, lmax = 0; for (int i = 0; i < 16; ++i) { lmin = juce::jmin (lmin, reg.speakerLevel[i].load()); lmax = juce::jmax (lmax, reg.speakerLevel[i].load()); }
+                float rr = 0; for (int v = 0; v < ring.voiceCount(); ++v) { auto& S = reg.slots[ring.voiceSlot (v)]; rr += std::hypot (S.x.load(), S.y.load()); }
+                std::printf ("   radius %4.1f m: voices at %.2f m from the centre, headphones %.1f dB, speakers loudest/quietest %.1f dB\n",
+                             R, rr / ring.voiceCount(), 10 * std::log10 (e + 1e-12), 20 * std::log10 ((lmax + 1e-9f) / (lmin + 1e-9f)));
+            }
+            setE (ring, "radius", 5.0f); setE (ring, "spin", 90.0f);
+            auto& S0 = reg.slots[ring.voiceSlot (0)];
+            const float a0 = std::atan2 (S0.x.load(), S0.y.load());
+            run ((int) (1.0 * fs / B), nullptr);
+            float da = juce::radiansToDegrees (std::atan2 (S0.x.load(), S0.y.load()) - a0); while (da < 0) da += 360;
+            std::printf ("   spin 90 deg/s for 1 s: voice 1 turned %.0f deg\n", da);
+            setE (ring, "spin", 0.0f);
+            for (float dif : { 0.0f, 0.7f })
+            {
+                setE (ring, "diffuse", dif);
+                // correlation between voice 1 and voice 4 signals, read from the bus rings
+                for (int t = 0; t < B; ++t) { float v = (rnd.nextFloat() * 2 - 1) * 0.1f; eb.setSample (0, t, v); eb.setSample (1, t, v); }
+                double sxy = 0, sxx = 0, syy = 0;
+                for (int k = 0; k < 40; ++k)
+                {
+                    for (int t = 0; t < B; ++t) { float v = (rnd.nextFloat() * 2 - 1) * 0.1f; eb.setSample (0, t, v); eb.setSample (1, t, v); }
+                    ring.processBlock (eb, midi);
+                    auto& A = reg.slots[ring.voiceSlot (0)]; auto& C = reg.slots[ring.voiceSlot (3)];
+                    const int64_t wa = A.writePos.load(), wc = C.writePos.load();
+                    for (int t = 0; t < B; ++t) { const float x = A.ring[(wa - B + t) & (SourceSlot::kRing - 1)], y = C.ring[(wc - B + t) & (SourceSlot::kRing - 1)]; sxy += x * y; sxx += x * x; syy += y * y; }
+                }
+                std::printf ("   diffusion %.1f: correlation between two ring voices %.2f\n", dif, sxy / std::sqrt (sxx * syy + 1e-20));
+            }
+        }
         return 0;
     }
     if (std::getenv ("ARS_AMBITEST"))   // AmbiX encoding, recording and binaural monitor
