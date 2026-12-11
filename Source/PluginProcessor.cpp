@@ -240,7 +240,7 @@ void ARSProcessor::timerCallback()
     }
 
     // head tracker: listen on UDP 9000 while this is the Room and tracking is on
-    const bool wantOsc = room;   // OSC: head tracking (/ypr) and the Live mixer link (/ars/mix)
+    const bool wantOsc = room;   // OSC: head tracking (/ypr), the Live mixer link (/choro/mix), source control (/choro/source/...)
     if (wantOsc && oscPort < 0) oscPort = osc.connect (9000) ? 9000 : 0;
     if (! wantOsc && oscPort >= 0) { osc.disconnect(); oscPort = -1; }
 
@@ -286,7 +286,7 @@ void ARSProcessor::oscMessageReceived (const juce::OSCMessage& m)
 {
     auto f = [&] (int i) { return i < m.size() && m[i].isFloat32() ? m[i].getFloat32() : (i < m.size() && m[i].isInt32() ? (float) m[i].getInt32() : 0.0f); };
     const auto a = m.getAddressPattern().toString();
-    if ((a == "/choro/mix" || a == "/ars/mix") && m.size() >= 3 && m[0].isString())
+    if (a == "/choro/mix" && m.size() >= 3 && m[0].isString())
     {
         // from the Chorochronos Live control-surface script: track name, fader dB, audible (mute/solo)
         const auto name = m[0].getString();
@@ -301,9 +301,9 @@ void ARSProcessor::oscMessageReceived (const juce::OSCMessage& m)
             if (s.active.load() != 0 && s.getName() == name) { s.mix.store (g); s.mixTime.store (now); }
         return;
     }
-    if (a.startsWith ("/choro/source/") || a.startsWith ("/ars/source/"))
+    if (a.startsWith ("/choro/source/"))
     {
-        const auto rest = a.fromFirstOccurrenceOf ("/source/", false, false);
+        const auto rest = a.fromFirstOccurrenceOf ("/choro/source/", false, false);
         handleSourceOsc (rest.upToLastOccurrenceOf ("/", false, false), rest.fromLastOccurrenceOf ("/", false, false), m);
         return;
     }
@@ -360,7 +360,7 @@ void ARSProcessor::setPath (Path pts)
 
 void ARSProcessor::handleSourceOsc (const juce::String& id, const juce::String& what, const juce::OSCMessage& m)
 {
-    // /ars/source/<track name or slot number>/<x|y|z|xy|xyz|polar|spread|gain|rolloff|path|script> args...
+    // /choro/source/<track name or slot number>/<x|y|z|xy|xyz|polar|spread|gain|rolloff|path|script> args...
     auto f = [&] (int i) { return i < m.size() && m[i].isFloat32() ? m[i].getFloat32() : (i < m.size() && m[i].isInt32() ? (float) m[i].getInt32() : 0.0f); };
     auto& reg = Registry::get();
     juce::Array<int> hits;

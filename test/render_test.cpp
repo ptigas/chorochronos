@@ -272,12 +272,12 @@ int main (int argc, char** argv)
         auto P = [&] (ARSProcessor& q, const char* id) { return q.apvts.getRawParameterValue (id)->load(); };
         auto osc = [&] (juce::OSCMessage m) { room.oscForTesting (m); };
         // --- OSC
-        osc (juce::OSCMessage ("/ars/source/Bongo_Hi/xyz", 3.0f, -4.0f, 2.5f));
+        osc (juce::OSCMessage ("/choro/source/Bongo_Hi/xyz", 3.0f, -4.0f, 2.5f));
         std::printf ("osc xyz by name   -> x %.2f y %.2f z %.2f (want 3 -4 2.5)\n", P (src, "x"), P (src, "y"), P (src, "z"));
         const int num = src.slotIndex() + 1;
-        osc (juce::OSCMessage (juce::OSCAddressPattern ("/ars/source/" + juce::String (num) + "/polar"), 90.0f, 5.0f));
+        osc (juce::OSCMessage (juce::OSCAddressPattern ("/choro/source/" + juce::String (num) + "/polar"), 90.0f, 5.0f));
         std::printf ("osc polar by slot -> x %.2f y %.2f (want 5 0)\n", P (src, "x"), P (src, "y"));
-        osc (juce::OSCMessage ("/ars/source/bongo_hi/gain", -6.0f));
+        osc (juce::OSCMessage ("/choro/source/bongo_hi/gain", -6.0f));
         std::printf ("osc gain          -> %.1f dB (want -6)\n", P (src, "gain"));
         setP (src, "gain", 0.0f);
 
@@ -358,7 +358,7 @@ int main (int argc, char** argv)
         juce::MidiBuffer midi; juce::Random rnd (1);
         auto send = [&] (float db, int audible)
         {
-            juce::OSCMessage m ("/ars/mix", juce::String ("Bongo"), db, audible);
+            juce::OSCMessage m ("/choro/mix", juce::String ("Bongo"), db, audible);
             room.oscForTesting (m);
         };
         const char* phase[] = { "no link", "0 dB", "-12 dB", "muted", "link lost (>3 s)" };
@@ -454,7 +454,7 @@ int main (int argc, char** argv)
         room.processBlock (rb, midi);
         for (int c = 0; c < 2; ++c) out.copyFrom (c, pos, rb, c, 0, B);
     }
-    juce::File f (argc > 5 ? argv[5] : "/tmp/ars_test.wav");
+    juce::File f (argc > 5 ? argv[5] : "/tmp/choro_test.wav");
     f.deleteFile();
     std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (f);
     juce::WavAudioFormat wav;
