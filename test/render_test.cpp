@@ -141,6 +141,15 @@ int main (int argc, char** argv)
         std::printf ("stopped; ypr=%d moves=%d\n", ypr.load(), moves.load());
         return 0;
     }
+    if (auto* lf = std::getenv ("ARS_LAYOUT_CHECK"))   // parse a layout file the way the Room does
+    {
+        Layout L; juce::String err;
+        if (! Layout::fromJSON (juce::File (lf).loadFileAsString(), L, err)) { std::printf ("layout error: %s\n", err.toRawUTF8()); return 1; }
+        int high = 0; for (auto& k : L.speakers) if (k.z > 3.0f) ++high;
+        std::printf ("layout '%s': %d speakers (%d overhead), room x %.1f..%.1f y %.1f..%.1f, ceiling %.1f, %d seats, ch1 hp %.0f Hz\n", L.name.toRawUTF8(), (int) L.speakers.size(), high,
+                     L.xMin, L.xMax, L.yMin, L.yMax, L.ceiling, (int) L.seats.size(), L.speakers.empty() ? 0.0f : L.speakers[0].hpHz);
+        return 0;
+    }
     if (auto* dir = std::getenv ("ARS_HOSTTEST"))   // load the built plugin binaries like a host: does audio cross between them?
     {
         juce::VST3PluginFormat fmt;
