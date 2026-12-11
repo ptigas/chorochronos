@@ -47,6 +47,9 @@ record a gesture, arm automation and drag the dot while the song plays.
 
 ![Room map](docs/tut_room_map.png)
 
+Your hall isn't the default 16-channel layout? Build yours with **Layout → Open layout editor** (see
+[Layout editor](#layout-editor)).
+
 The Room's map shows the speakers (red ones are playing) and **you**, the red circle. The lines show which
 speakers you hear.
 
@@ -224,19 +227,43 @@ Requires CMake and Xcode command line tools (macOS) or Visual Studio (Windows). 
 fetch zlib and Mbed TLS during configuration.
 `build/ARSRenderTest_artefacts/Release/ARSRenderTest` is an offline render harness used for testing.
 
+## Layout editor
+
+![Layout editor](docs/editor.png)
+
+Design your own loudspeaker layout in 3D. In the Room, click **Layout → Open layout editor**. It opens in your
+browser (served by the Room on `127.0.0.1` only, works offline) with the Room's current layout.
+
+- Drag to orbit, right-drag to pan, scroll to zoom; **3D / Top / Front / Side** views (keys 1–4).
+- Click a speaker and drag its arrows to move it (**W**), or its rings to turn and tilt it (**E**). You can
+  also type positions and angles in the table.
+- Speakers aim at the listener's head unless you set **Manual** aim (yaw 0° = facing the stage, 90° = right;
+  pitch + = up).
+- **Ring of N** (e.g. 8 overhead speakers), **Mirror L/R**, **Renumber** (clockwise from the front, lower ring
+  first), **Snap**, undo with Cmd/Ctrl+Z, **D** duplicates.
+- **Send to Room** loads the layout into the running Room and saves it to `~/Music/Chorochronos Layouts`, so
+  your Live set reopens with it. **Export / Import JSON** work without the plugin too: open `editor/index.html`
+  from a local web server (e.g. `python3 -m http.server` in the repo, then `/editor/`).
+
+Speakers radiate mostly forward. In the headphone monitor a seat off a speaker's axis hears it duller and a
+little quieter, and a speaker facing away is heard mostly through the walls (Room parameter *Speaker
+Directivity*, 0 = all speakers omnidirectional).
+
 ## Layout file
 
 ```json
 {
   "name": "My venue", "scale": 1.0, "ear_height": 1.2,
   "room": { "x_min": -7.5, "x_max": 7.5, "y_min": -6, "y_max": 6, "ceiling": 5.0, "rt60": 1.1 },
-  "speakers": [ { "ch": 1, "x": -0.75, "y": 4.7, "z": 1.8, "model": "Genelec 8020" }, ... ],
+  "speakers": [ { "ch": 1, "x": -0.75, "y": 4.7, "z": 1.8, "model": "Genelec 8020" },
+                { "ch": 17, "x": 0, "y": 3, "z": 4.5, "yaw": 180, "pitch": -40 }, ... ],
   "seats": { "centre": { "x": 0, "y": 0, "yaw": 0 }, ... },
   "models": { "Genelec 8020": { "hp_hz": 62 } }
 }
 ```
 
-Metres; origin = audience centre; +x right, +y towards the front. `tools/make_hrtf.py` converts SOFA files to the
+Metres; origin = audience centre; +x right, +y towards the front. `yaw` / `pitch` (degrees) are optional: without
+them a speaker points at the audience centre at ear height. `tools/make_hrtf.py` converts SOFA files to the
 embedded `.arshrtf` format.
 
 ## Notes

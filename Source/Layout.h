@@ -9,6 +9,10 @@ struct Speaker
     juce::String model;
     bool green = false;
     float hpHz = 50.0f;
+    // where the speaker points (unit vector, layout axes). Without yaw/pitch in the file it points
+    // at the centre of the audience at ear height.
+    float ax = 0, ay = 1, az = 0;
+    bool aimed = false;   // yaw / pitch given in the layout
 };
 
 struct Seat

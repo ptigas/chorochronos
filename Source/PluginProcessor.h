@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_osc/juce_osc.h>
+#include "EditorServer.h"
 #include "HeadphoneEq.h"
 #include "MotionScript.h"
 #include "PhoneServer.h"
@@ -55,6 +56,10 @@ public:
     bool loadHrtfFile (const juce::File&, juce::String& err);       // .sofa or .arshrtf
     bool loadHeadphoneEqFile (const juce::File&, juce::String& err); // AutoEQ ParametricEQ.txt
     void clearHeadphoneEq();
+    juce::String openLayoutEditor();           // starts the local editor server; returns its URL ("" on failure)
+    juce::String applyLayoutJson (const juce::String& json);   // any thread: validate, save, load; "" or an error
+    int layoutVersion() const { return layoutVer.load(); }
+    juce::File layoutsDir() const;
     void recentreTracker();
     void walk (float fwd, float right, float dt);   // message thread
     void tickForTesting() { timerCallback(); }
@@ -101,6 +106,10 @@ private:
     bool hasTrackColour = false;
 
     std::shared_ptr<const Layout> layout;
+    juce::String layoutJsonText;               // guarded by layoutTextLock
+    juce::SpinLock layoutTextLock;
+    std::atomic<int> layoutVer { 0 };
+    EditorServer editorServer;
     std::shared_ptr<const HrirRaw> hrir;
     juce::String layoutPath, hrtfPath, hpEqPath, hpEqName;
     RoomEngine engine;

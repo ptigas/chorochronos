@@ -141,6 +141,29 @@ int main (int argc, char** argv)
         std::printf ("stopped; ypr=%d moves=%d\n", ypr.load(), moves.load());
         return 0;
     }
+    if (auto* secs = std::getenv ("ARS_EDITORTEST"))   // serve the layout editor from a Room and report layouts it receives
+    {
+        ARSProcessor room;
+        setP (room, "role", 1.0f);
+        room.syncRole();
+        room.prepareToPlay (48000.0, 512);
+        const auto url = room.openLayoutEditor();
+        std::printf ("editor %s\n", url.toRawUTF8()); std::fflush (stdout);
+        int seen = room.layoutVersion();
+        const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) (atof (secs) * 1000);
+        while (juce::Time::getMillisecondCounter() < end)
+        {
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            if (room.layoutVersion() != seen)
+            {
+                seen = room.layoutVersion();
+                auto L = room.getLayout();
+                int high = 0; for (auto& k : L->speakers) if (k.z > 3) ++high;
+                std::printf ("room loaded '%s': %d speakers (%d overhead)\n", L->name.toRawUTF8(), (int) L->speakers.size(), high); std::fflush (stdout);
+            }
+        }
+        return 0;
+    }
     if (auto* lf = std::getenv ("ARS_LAYOUT_CHECK"))   // parse a layout file the way the Room does
     {
         Layout L; juce::String err;
@@ -354,6 +377,13 @@ int main (int argc, char** argv)
     {
         auto r = src.setScript (juce::String (code));
         std::printf ("script: %s\n", r.wasOk() ? "ok" : r.getErrorMessage().toRawUTF8());
+    }
+    if (auto* lp = std::getenv ("ARS_LAYOUT"))
+    {
+        juce::String err;
+        if (! room.loadLayoutFile (juce::File (lp), err)) { std::printf ("layout: %s\n", err.toRawUTF8()); return 1; }
+        room.prepareToPlay (fs, B);
+        room.waitForModel (60000);
     }
     if (std::getenv ("ARS_LX")) setP (room, "lx", (float) atof (std::getenv ("ARS_LX")));
     if (std::getenv ("ARS_LY")) setP (room, "ly", (float) atof (std::getenv ("ARS_LY")));

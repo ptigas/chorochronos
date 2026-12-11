@@ -269,7 +269,12 @@ function frameAll() {
   const centre = T(cx, cy, h * 0.3);
   orbit.target.copy(centre);
   if (viewMode === '3d') {
-    persp.position.copy(T(cx - span * 0.32, cy - span * 0.82, span * 0.62));
+    // fit the room's bounding sphere, seen from behind-left and above
+    const radius = 0.5 * Math.hypot(x1 - x0, y1 - y0, h);
+    const vfov = THREE.MathUtils.degToRad(persp.fov), hfov = 2 * Math.atan(Math.tan(vfov / 2) * persp.aspect);
+    const dist = radius / Math.sin(Math.min(vfov, hfov) / 2) * 0.92;
+    const dir = new THREE.Vector3(-0.32, 0.62, 0.82).normalize();   // three.js axes: x, up, towards the back
+    persp.position.copy(centre).addScaledVector(dir, dist);
   } else {
     const W = view.clientWidth, H = view.clientHeight, aspect = W / H;
     let w, hgt;

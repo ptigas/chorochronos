@@ -462,13 +462,20 @@ ARSEditor::ARSEditor (ARSProcessor& p) : AudioProcessorEditor (p), proc (p), map
     };
     layoutBtn.onClick = [this]
     {
-        chooser = std::make_unique<juce::FileChooser> ("Speaker layout (JSON)", juce::File(), "*.json");
-        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+        juce::PopupMenu m;
+        m.addItem (1, "Open layout editor (browser)");
+        m.addItem (2, "Load layout file...");
+        m.addItem (3, "Show saved layouts");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&layoutBtn), [this] (int r)
         {
-            juce::String err;
-            if (fc.getResult().existsAsFile() && ! proc.loadLayoutFile (fc.getResult(), err))
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Layout", err);
-            updateVisibility();
+            if (r == 1)
+            {
+                const auto url = proc.openLayoutEditor();
+                if (url.isEmpty()) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Layout editor", "Could not start the editor (ports 8490-8499 are busy).");
+                else juce::URL (url).launchInDefaultBrowser();
+            }
+            else if (r == 2) loadLayoutFromFile();
+            else if (r == 3) { proc.layoutsDir().createDirectory(); proc.layoutsDir().startAsProcess(); }
         });
     };
     hpEqBtn.onClick = [this]
@@ -625,6 +632,7 @@ void ARSEditor::timerCallback()
 {
     refreshUpdateBanner();
     if ((int) proc.role() != lastRole) { lastRole = (int) proc.role(); updateVisibility(); }
+    if (proc.layoutVersion() != lastLayoutVer) { lastLayoutVer = proc.layoutVersion(); updateVisibility(); repaint(); }
     map.repaint();
     const bool room = proc.role() == ARSProcessor::roleRoom;
     if (! room)
@@ -844,4 +852,16 @@ void ARSEditor::resized()
         sliderRows ({ "x", "y", "spread", "rolloff", "gain" });
         info.setBounds (side.removeFromTop (110));
     }
+}
+
+void ARSEditor::loadLayoutFromFile()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Speaker layout (JSON)", proc.layoutsDir(), "*.json");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+    {
+        juce::String err;
+        if (fc.getResult().existsAsFile() && ! proc.loadLayoutFile (fc.getResult(), err))
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Layout", err);
+        updateVisibility();
+    });
 }

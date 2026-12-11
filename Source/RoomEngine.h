@@ -23,6 +23,7 @@ struct RoomParams
     float rearShadow = 0.5f;           // extra high-frequency loss for sources behind the head (0..1)
     float air = 0.0f;                  // air absorption: high-frequency loss with distance (0..1)
     float doppler = 0.0f;              // 0 = no propagation delay, 1 = physical (pitch shift when moving)
+    float speakerDirectivity = 1.0f;   // speakers radiate forward: off-axis seats hear them duller / quieter (0 = omni)
     bool headphoneEq = true;
     bool direct = false;               // headphones: render sources directly instead of through the speaker array
     int mode = 0;                      // 0 = headphones (HRTF), k = raw feeds of speaker pair (2k-1, 2k)
@@ -119,8 +120,12 @@ public:
     static float distanceGainDb (float d, float law, float ref, float curve);
 private:
     float sourceGain (const SourceSlot& s, const RoomParams& p) const;
-    void renderVSrc (VSrc&, float bx, float by, float bz, const std::vector<float>& dl, float delayOffset,
+    void renderVSrc (VSrc&, float bx, float by, float bz, const std::vector<float>& dl, float delayOffset, const Speaker* aim,
                      const RoomParams&, int n, float* outL, float* outR, const float rot[9]);
+public:
+    // off-axis response of a loudspeaker: broadband gain and treble-cut depth for angle cos(theta)
+    static void speakerOffAxis (float cosTheta, float amount, float& gain, float& trebleCut);
+private:
     float centreDist (const SourceSlot& s) const;
 
     double fs = 48000;

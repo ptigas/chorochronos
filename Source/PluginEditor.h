@@ -74,6 +74,8 @@ public:
 private:
     void timerCallback() override;
     void updateVisibility();
+    void loadLayoutFromFile();
+    int lastLayoutVer = -1;
     void addSlider (const juce::String& id, const juce::String& label);
     void runScript();
 

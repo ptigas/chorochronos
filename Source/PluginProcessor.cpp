@@ -83,6 +83,7 @@ APVTS::ParameterLayout ARSProcessor::createParams()
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "dcurve", 1 }, "Distance Curve", NormalisableRange<float> (1.f, 3.f, 0.01f), 1.f));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "air", 1 }, "Air Absorption", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.3f));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "doppler", 1 }, "Doppler", NormalisableRange<float> (0.f, 1.f, 0.01f), 0.f));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "spkdir", 1 }, "Speaker Directivity", NormalisableRange<float> (0.f, 1.f, 0.01f), 1.f));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "level", 1 }, "Wet (spatial) Level", NormalisableRange<float> (-24.f, 12.f, 0.1f), 0.f, dB));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "dry", 1 }, "Dry (normal tracks)", NormalisableRange<float> (-60.f, 6.f, 0.1f, 2.0f), 0.f, dB));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "mode", 1 }, "Output", modeNames(), 0));
@@ -118,6 +119,7 @@ ARSProcessor::~ARSProcessor()
     stopTimer();
     { std::lock_guard<std::mutex> lk (guard->m); guard->p = nullptr; }
     phone.stop();
+    editorServer.stop();
     osc.disconnect();
     pool.removeAllJobs (true, 20000);
     recorder.stop();
@@ -540,6 +542,7 @@ void ARSProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     reg.dlaw.store (p.distLaw); reg.dref.store (p.distRef); reg.dcurve.store (p.distCurve);
     p.air = apvts.getRawParameterValue ("air")->load();
     p.doppler = apvts.getRawParameterValue ("doppler")->load();
+    p.speakerDirectivity = apvts.getRawParameterValue ("spkdir")->load();
     p.headphoneEq = apvts.getRawParameterValue ("hpeq")->load() > 0.5f;
     p.mode = (int) apvts.getRawParameterValue ("mode")->load();
     p.direct = apvts.getRawParameterValue ("monitor")->load() > 0.5f;
@@ -573,6 +576,8 @@ bool ARSProcessor::loadLayoutFile (const juce::File& f, juce::String& err)
     if (! Layout::fromJSON (f.loadFileAsString(), L, err)) return false;
     layout = std::make_shared<const Layout> (std::move (L));
     layoutPath = f.getFullPathName();
+    { const juce::SpinLock::ScopedLockType sl (layoutTextLock); layoutJsonText = f.loadFileAsString(); }
+    layoutVer.fetch_add (1);
     if (isActiveRoom()) Registry::get().setLayout (layout);
     reprepare();
     return true;
@@ -610,6 +615,60 @@ bool ARSProcessor::loadHeadphoneEqFile (const juce::File& f, juce::String& err)
     hpEqPath = f.getFullPathName();
     hpEqName = e->name + " (" + juce::String ((int) e->bands.size()) + " bands)";
     return true;
+}
+
+juce::File ARSProcessor::layoutsDir() const
+{
+    if (auto* d = std::getenv ("CHORO_LAYOUTS_DIR")) return juce::File (d);   // tests
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Chorochronos Layouts");
+}
+
+juce::String ARSProcessor::applyLayoutJson (const juce::String& json)
+{
+    Layout L;
+    juce::String err;
+    if (! Layout::fromJSON (json, L, err)) return err;
+    if (L.speakers.size() > 64) return "more than 64 speakers";
+    auto name = juce::File::createLegalFileName (L.name.trim());
+    if (name.isEmpty()) name = "layout";
+    auto f = layoutsDir().getChildFile (name + ".json");
+    layoutsDir().createDirectory();
+    if (! f.replaceWithText (json)) return "could not save " + f.getFullPathName();
+    // load on the message thread (the server calls from its own thread)
+    auto g = guard;
+    juce::MessageManager::callAsync ([g, f]
+    {
+        std::lock_guard<std::mutex> lk (g->m);
+        juce::String e;
+        if (auto* self = g->p) self->loadLayoutFile (f, e);
+    });
+    return {};
+}
+
+juce::String ARSProcessor::openLayoutEditor()
+{
+    if (! editorServer.isRunning())
+    {
+        auto g = guard;
+        EditorServer::Callbacks cb;
+        cb.layoutJson = [g]
+        {
+            std::lock_guard<std::mutex> lk (g->m);
+            if (auto* self = g->p)
+            {
+                const juce::SpinLock::ScopedLockType sl (self->layoutTextLock);
+                if (self->layoutJsonText.isNotEmpty()) return self->layoutJsonText;
+            }
+            return juce::String::fromUTF8 (BinaryData::layout_default_json, BinaryData::layout_default_jsonSize);
+        };
+        cb.onLayout = [g] (const juce::String& json)
+        {
+            std::lock_guard<std::mutex> lk (g->m);
+            return g->p != nullptr ? g->p->applyLayoutJson (json) : juce::String ("the Room was closed");
+        };
+        if (! editorServer.start (cb)) return {};
+    }
+    return editorServer.url();
 }
 
 void ARSProcessor::clearHeadphoneEq()

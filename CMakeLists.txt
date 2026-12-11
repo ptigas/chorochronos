@@ -65,7 +65,14 @@ endif()
 juce_add_binary_data(ARSData SOURCES
     resources/sadie2_ku100_48k.arshrtf
     resources/layout_default.json
-    resources/phone.html)
+    resources/phone.html
+    editor/index.html
+    editor/editor.js
+    editor/vendor/three.module.js
+    editor/vendor/three.core.js
+    editor/vendor/OrbitControls.js
+    editor/vendor/TransformControls.js
+    editor/vendor/CSS2DRenderer.js)
 
 if(ARS_PHONE_MBEDTLS)
   set(ARS_PHONE_SERVER Source/PhoneServer_mbedtls.cpp)
@@ -87,6 +94,7 @@ set(ARS_SOURCES
     Source/RoomEngine.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
+    Source/EditorServer.cpp
     ${ARS_PHONE_SERVER})
 
 # One code base, three plugins:
@@ -149,7 +157,7 @@ juce_add_console_app(ARSRenderTest PRODUCT_NAME "ars_render_test")
 target_include_directories(ARSRenderTest PRIVATE ${MYSOFA_INCLUDES} third_party/qrcodegen/cpp)
 target_link_libraries(ARSRenderTest PRIVATE ${ARS_PLATFORM_LIBS} ${ARS_ZLIB_LINK})
 target_sources(ARSRenderTest PRIVATE test/render_test.cpp Source/Layout.cpp Source/Hrtf.cpp Source/HeadphoneEq.cpp Source/MotionScript.cpp Source/Updater.cpp ${ARS_PHONE_SERVER} third_party/qrcodegen/cpp/qrcodegen.cpp Source/Registry.cpp
-    Source/RoomEngine.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+    Source/RoomEngine.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/EditorServer.cpp)
 target_compile_definitions(ARSRenderTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="Chorochronos" CHORO_ROLE=-1 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 ARS_VERSION="${PROJECT_VERSION}")
 target_link_libraries(ARSRenderTest PRIVATE ARSData mysofa-static juce::juce_osc juce::juce_javascript juce::juce_cryptography juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags)

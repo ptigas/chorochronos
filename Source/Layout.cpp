@@ -33,6 +33,16 @@ bool Layout::fromJSON (const juce::String& text, Layout& out, juce::String& erro
         if (models.isObject())
             k.hpHz = num (models.getProperty (k.model, juce::var()).getProperty ("hp_hz", 50.0), 50.0f);
         L.speakers.push_back (k);
+        auto& K = L.speakers.back();
+        const auto yawV = s.getProperty ("yaw", juce::var()), pitchV = s.getProperty ("pitch", juce::var());
+        K.aimed = ! yawV.isVoid() || ! pitchV.isVoid();
+        if (K.aimed)
+        {
+            // yaw: compass direction it faces (0 = stage, clockwise), pitch: + = up
+            const float yr = juce::degreesToRadians (num (yawV, juce::radiansToDegrees (std::atan2 (-K.x, -K.y))));
+            const float pr = juce::degreesToRadians (num (pitchV, 0.0f));
+            K.ax = std::sin (yr) * std::cos (pr); K.ay = std::cos (yr) * std::cos (pr); K.az = std::sin (pr);
+        }
     }
 
     float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
@@ -49,6 +59,12 @@ bool Layout::fromJSON (const juce::String& text, Layout& out, juce::String& erro
         for (auto& p : seats->getProperties())
             L.seats.push_back ({ p.name.toString(), num (p.value.getProperty ("x", 0.0), 0) * scale,
                                  num (p.value.getProperty ("y", 0.0), 0) * scale, num (p.value.getProperty ("yaw", 0.0), 0) });
+    for (auto& k : L.speakers)
+        if (! k.aimed)
+        {
+            const float dx = -k.x, dy = -k.y, dz = L.earZ - k.z, n = std::sqrt (dx * dx + dy * dy + dz * dz);
+            if (n > 1e-4f) { k.ax = dx / n; k.ay = dy / n; k.az = dz / n; }
+        }
     out = std::move (L);
     return true;
 }

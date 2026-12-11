@@ -229,7 +229,16 @@ void RoomEngine::dbap (const SourceSlot& s, std::vector<float>& g, const RoomPar
     for (auto& v : g) v *= nrm;
 }
 
-void RoomEngine::renderVSrc (VSrc& v, float bx, float by, float bz, const std::vector<float>& dl, float delayOffset,
+void RoomEngine::speakerOffAxis (float c, float amount, float& gain, float& cut)
+{
+    // a typical two-way monitor: flat to ~25 deg, treble falls away beyond, ~-10 dB broadband behind
+    c = juce::jlimit (-1.0f, 1.0f, c);   // rounding can put an on-axis cosine just above 1 (pow of a negative = NaN)
+    const float th = juce::radiansToDegrees (std::acos (c));
+    gain = 1.0f - amount * 0.7f * std::pow (0.5f * (1.0f - c), 1.5f);
+    cut = amount * 0.85f * std::pow (juce::jlimit (0.0f, 1.0f, (th - 25.0f) / 120.0f), 1.2f);
+}
+
+void RoomEngine::renderVSrc (VSrc& v, float bx, float by, float bz, const std::vector<float>& dl, float delayOffset, const Speaker* aim,
                              const RoomParams& p, int n, float* outL, float* outR, const float rot[9])
 {
     struct { float x, y, z; } S { bx, by, bz };
@@ -266,7 +275,20 @@ void RoomEngine::renderVSrc (VSrc& v, float bx, float by, float bz, const std::v
     const float cut = juce::jlimit (0.0f, 0.97f, p.rearShadow * 0.95f * std::pow (rear, 1.2f));
     const float lift = p.rearShadow * 0.4f * std::pow (front, 1.5f);
     const float depth = cut - lift;                                             // > 0 cuts treble, < 0 lifts it
-    const float Gc = G * (1.0f - 0.3f * p.rearShadow * rear);
+    float Gc = G * (1.0f - 0.3f * p.rearShadow * rear);
+    float depthAll = depth;
+    if (aim != nullptr && p.speakerDirectivity > 0.001f)
+    {
+        // direction the sound leaves the speaker towards the listener; for a reflection, mirror it back
+        float ex = -wx / dist, ey = -wy / dist, ez = -wz / dist;
+        if (v.kind == 1 || v.kind == 2) ex = -ex;
+        else if (v.kind == 3 || v.kind == 4) ey = -ey;
+        else if (v.kind >= 5) ez = -ez;
+        float dg, dc;
+        speakerOffAxis (ex * aim->ax + ey * aim->ay + ez * aim->az, p.speakerDirectivity, dg, dc);
+        Gc *= dg;
+        depthAll = juce::jmin (0.97f, depth + dc * (1.0f - juce::jlimit (0.0f, 1.0f, depth)));
+    }
 
     const bool triChanged = tri.i[0] != v.tri.i[0] || tri.i[1] != v.tri.i[1] || tri.i[2] != v.tri.i[2]
                          || tri.w[0] != v.tri.w[0] || tri.w[1] != v.tri.w[1];
@@ -323,9 +345,9 @@ void RoomEngine::renderVSrc (VSrc& v, float bx, float by, float bz, const std::v
             }
         }
         // rear shadow: high-shelf cut (x - depth * highpass(x)), depth ramped across the block
-        const float dp0 = v.prevDepth < -10.0f ? depth : v.prevDepth, ddp = (depth - dp0) / (float) n;
+        const float dp0 = v.prevDepth < -10.0f ? depthAll : v.prevDepth, ddp = (depthAll - dp0) / (float) n;
         float z = v.lpz[ear];
-        if (std::abs (dp0) < 1e-4f && std::abs (depth) < 1e-4f)
+        if (std::abs (dp0) < 1e-4f && std::abs (depthAll) < 1e-4f)
         {
             for (int t = 0; t < n; ++t) { z += (y[t] - z) * shelfA; out[t] += y[t]; }
         }
@@ -339,7 +361,7 @@ void RoomEngine::renderVSrc (VSrc& v, float bx, float by, float bz, const std::v
         std::memmove (v.hist[ear].data(), v.hist[ear].data() + n, sizeof (float) * (size_t) (H - 1));
     }
     v.fading = false;
-    v.prevDL = dL; v.prevDR = dR; v.prevG = Gc; v.prevDepth = depth;
+    v.prevDL = dL; v.prevDR = dR; v.prevG = Gc; v.prevDepth = depthAll;
 }
 
 void RoomEngine::resetState()
@@ -521,7 +543,7 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
             if (v.kind > 0 && p.reflections < 0.001f) { v.prevDL = -1; continue; }
             if (spk[(size_t) v.spk].silentBlocks > quietLimit) { v.prevDL = -1; continue; }   // nothing left in the delay line
             const auto& S = layout->speakers[(size_t) v.spk];
-            renderVSrc (v, S.x, S.y, S.z, spk[(size_t) v.spk].dline, 0.0f, p, n, outL, outR, rot);
+            renderVSrc (v, S.x, S.y, S.z, spk[(size_t) v.spk].dline, 0.0f, &S, p, n, outL, outR, rot);
         }
     }
     else
@@ -535,7 +557,7 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
             // Doppler amount: remove (1 - doppler) of the direct path's travel time from every path
             const float sx = s.x.load() - p.lx, sy = s.y.load() - p.ly, sz = s.z.load() - layout->earZ;
             const float off = (1.0f - p.doppler) * std::sqrt (sx * sx + sy * sy + sz * sz);
-            renderVSrc (v, s.x.load(), s.y.load(), s.z.load(), src[v.spk].dline, off, p, n, outL, outR, rot);
+            renderVSrc (v, s.x.load(), s.y.load(), s.z.load(), src[v.spk].dline, off, nullptr, p, n, outL, outR, rot);
         }
     }
 
