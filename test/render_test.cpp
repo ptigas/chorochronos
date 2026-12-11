@@ -1,3 +1,5 @@
+#include <array>
+#include <tuple>
 #include <functional>
 // Offline harness: one Source + one Room instance, pink noise, writes binaural WAVs for analysis.
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -256,6 +258,80 @@ int main (int argc, char** argv)
         for (auto* p : { src.get(), room.get(), legacy.get() }) p->releaseResources();
         src.reset(); room.reset(); legacy.reset();
         std::printf ("unloaded cleanly\n");
+        return 0;
+    }
+    if (std::getenv ("ARS_AMBITEST"))   // AmbiX encoding, recording and binaural monitor
+    {
+        // 1. spherical harmonics: known 2nd-order SN3D formulas + addition theorem up to 7th order
+        {
+            float a[64], b[64];
+            const float az = 0.7f, el = 0.3f;
+            RoomEngine::sphericalHarmonics (7, az, el, a);
+            const float ce = std::cos (el), se = std::sin (el);
+            const float want[9] = { 1, std::sin (az) * ce, se, std::cos (az) * ce,
+                                    std::sqrt (3.f) / 2 * std::sin (2 * az) * ce * ce, std::sqrt (3.f) / 2 * std::sin (az) * std::sin (2 * el),
+                                    0.5f * (3 * se * se - 1), std::sqrt (3.f) / 2 * std::cos (az) * std::sin (2 * el), std::sqrt (3.f) / 2 * std::cos (2 * az) * ce * ce };
+            float err = 0; for (int i = 0; i < 9; ++i) err = juce::jmax (err, std::abs (a[i] - want[i]));
+            std::printf ("SH vs textbook SN3D (orders 0-2): max error %.2e\n", err);
+            RoomEngine::sphericalHarmonics (7, -2.1f, -0.6f, b);
+            // cos of the angle between the two directions
+            auto dir = [] (float z, float e) { return std::array<float, 3> { std::cos (z) * std::cos (e), std::sin (z) * std::cos (e), std::sin (e) }; };
+            const auto u = dir (az, el), v = dir (-2.1f, -0.6f);
+            const double cg = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+            double p0 = 1, p1 = cg, worst = 0;
+            for (int n = 0; n <= 7; ++n)
+            {
+                double pn = n == 0 ? 1 : n == 1 ? cg : ((2 * n - 1) * cg * p1 - (n - 1) * p0) / n;
+                if (n >= 2) { p0 = p1; p1 = pn; }
+                double sum = 0; for (int m = -n; m <= n; ++m) sum += (double) a[n * n + n + m] * b[n * n + n + m];
+                worst = juce::jmax (worst, std::abs (sum - pn));
+            }
+            std::printf ("addition theorem sum_m Y_nm(a) Y_nm(b) = P_n(cos g), n = 0..7: max error %.2e\n", worst);
+        }
+        // 2. record a source straight ahead, then one to the left, in 3rd order
+        const double fs = 48000.0; const int B = 512;
+        ARSProcessor src, room;
+        setP (room, "role", 1.0f);
+        room.syncRole(); src.syncRole();
+        src.prepareToPlay (fs, B); room.prepareToPlay (fs, B);
+        if (! room.waitForModel (60000)) return 1;
+        setP (room, "ambiorder", 3.0f); setP (room, "recsplit", 0.0f); setP (room, "room", 0.0f); setP (room, "air", 0.0f);
+        setP (src, "spread", 0.1f);
+        juce::AudioBuffer<float> sb (2, B), rb (2, B);
+        juce::MidiBuffer midi; juce::Random rnd (9);
+        auto run = [&] (int blocks, std::vector<float>* L, std::vector<float>* R)
+        {
+            for (int k = 0; k < blocks; ++k)
+            {
+                for (int t = 0; t < B; ++t) { float v = (rnd.nextFloat() * 2 - 1) * 0.05f; sb.setSample (0, t, v); sb.setSample (1, t, v); }
+                rb.clear(); src.processBlock (sb, midi); room.processBlock (rb, midi);
+                if (L) for (int t = 0; t < B; ++t) { L->push_back (rb.getSample (0, t)); R->push_back (rb.getSample (1, t)); }
+            }
+        };
+        setP (src, "x", 0.0f); setP (src, "y", 5.0f); setP (src, "z", 1.2f);
+        run (20, nullptr, nullptr);
+        std::printf ("recording: %s\n", room.startRecording() ? "started" : "FAILED");
+        run (40, nullptr, nullptr);
+        setP (src, "x", -5.0f); setP (src, "y", 0.0f);
+        run (40, nullptr, nullptr);
+        room.stopRecording();
+        juce::Thread::sleep (300);
+        // 3. binaural Ambisonics monitor: left / right / front / back
+        setP (room, "monitor", 2.0f); setP (room, "refl", 0.0f); setP (room, "rear", 0.0f);
+        for (auto [name, x, y] : { std::tuple<const char*, float, float> { "left", -5.f, 0.f }, { "right", 5.f, 0.f }, { "front", 0.f, 5.f } })
+        {
+            setP (src, "x", x); setP (src, "y", y);
+            std::vector<float> L, R;
+            run (60, &L, &R);
+            double el = 0, er = 0; for (size_t i = L.size() / 2; i < L.size(); ++i) { el += L[i] * L[i]; er += R[i] * R[i]; }
+            std::printf ("ambisonics monitor, source %-5s: L %.1f dB  R %.1f dB  (L-R %+.1f dB)\n", name, 10 * std::log10 (el / (L.size() / 2) + 1e-12), 10 * std::log10 (er / (L.size() / 2) + 1e-12), 10 * std::log10 ((el + 1e-12) / (er + 1e-12)));
+        }
+        setP (room, "monitor", 0.0f);
+        { std::vector<float> L, R; setP (src, "x", 0.0f); setP (src, "y", 5.0f); run (60, &L, &R); double e = 0; for (size_t i = L.size() / 2; i < L.size(); ++i) e += L[i] * L[i] + R[i] * R[i];
+          std::printf ("speaker monitor, source front: %.1f dB (level reference)\n", 10 * std::log10 (e / L.size() + 1e-12)); }
+        setP (room, "monitor", 2.0f);
+        { std::vector<float> L, R; run (60, &L, &R); double e = 0; for (size_t i = L.size() / 2; i < L.size(); ++i) e += L[i] * L[i] + R[i] * R[i];
+          std::printf ("ambisonics monitor, source front: %.1f dB\n", 10 * std::log10 (e / L.size() + 1e-12)); }
         return 0;
     }
     if (std::getenv ("ARS_FEATTEST"))   // height, air absorption, Doppler, per-source OSC, drawn path

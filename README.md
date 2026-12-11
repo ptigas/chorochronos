@@ -138,6 +138,23 @@ shares the bus with the new plugins. Use Source / Room for new work.
 
 Recording and the speaker-pair outputs always carry the speaker feeds.
 
+## Ambisonics (AmbiX)
+
+Next to the speaker feeds (DBAP, unchanged), the Room can render the piece as higher-order Ambisonics, so it
+can be decoded later for any loudspeaker array or for headphones with standard tools (IEM Plug-in Suite,
+SPARTA, Reaper, Spat Revolution, YouTube 360 at 1st order).
+
+- **Output → Ambisonics**: Off, or order 1–7 (4–64 channels). The format is **AmbiX**: ACN channel order, SN3D
+  normalisation, real spherical harmonics without the Condon-Shortley phase.
+- Each source is encoded from its direction seen from the centre of the audience at ear height. Its distance
+  cues (Law / Near / Curve, Air, Doppler) are applied before encoding; Spread blurs the higher orders.
+- **Rec** then also writes `ambix_o<N>_<time>.wav`, one interleaved (N+1)²-channel file, next to the speaker files.
+- **Monitor → Ambisonics** decodes the AmbiX version binaurally (up to 5th order, max-rE, through the same HRTF
+  and head tracking) so you can compare it with the speaker rendering. It is heard from the centre of the
+  audience; your head direction still applies.
+
+Ambisonics is centred on one listening point; DBAP has no sweet spot, which is why the concert feeds stay DBAP.
+
 ## Live mixer link (fader, mute, solo, meters)
 
 Sources normally swallow their track's audio, so Live's faders and meters do nothing. The `live/Chorochronos` control-surface script links them:

@@ -26,6 +26,8 @@ struct RoomParams
     float speakerDirectivity = 1.0f;   // speakers radiate forward: off-axis seats hear them duller / quieter (0 = omni)
     bool headphoneEq = true;
     bool direct = false;               // headphones: render sources directly instead of through the speaker array
+    int ambiOrder = 0;                 // Ambisonics (AmbiX: ACN / SN3D) bus order, 0 = off
+    bool ambiMonitor = false;          // headphones: binaural decode of the Ambisonics bus
     int mode = 0;                      // 0 = headphones (HRTF), k = raw feeds of speaker pair (2k-1, 2k)
 };
 
@@ -39,6 +41,7 @@ public:
     bool start (const juce::File& target, double fs, int numChannels, bool split);
     void stop();
     bool isRecording() const { return recording.load(); }
+    int channels() const { return numCh.load(); }
     double seconds() const { return fs > 0 ? (double) samples.load() / fs : 0.0; }
     juce::File file() const { return currentFile; }
     void write (const float* const* data, int numSamples);   // audio thread
@@ -49,6 +52,7 @@ private:
     juce::SpinLock lock;
     std::atomic<bool> recording { false };
     std::atomic<int64_t> samples { 0 };
+    std::atomic<int> numCh { 0 };
     double fs = 0;
     juce::File currentFile;
 };
@@ -61,7 +65,14 @@ public:
     void prepare (double sampleRate, int maxBlock, std::shared_ptr<const Layout>);
     void setModel (std::shared_ptr<const HrtfModel> m) { std::atomic_store (&pendingModel, std::move (m)); }
     void setHeadphoneEq (std::shared_ptr<HeadphoneEq> e) { std::atomic_store (&pendingEq, std::move (e)); }
-    void process (float* outL, float* outR, int n, const RoomParams&, Recorder*);
+    void process (float* outL, float* outR, int n, const RoomParams&, Recorder*, Recorder* ambiRecorder = nullptr);
+    static constexpr int kMaxAmbiOrder = 7, kMaxAmbiCh = (kMaxAmbiOrder + 1) * (kMaxAmbiOrder + 1);
+    static constexpr int kAmbiMonitorOrder = 5, kAmbiVirtual = 50;
+    // real spherical harmonics up to 'order', ACN order, SN3D (AmbiX), no Condon-Shortley phase.
+    // azimuth: counter-clockwise from the front, elevation: up (radians)
+    static void sphericalHarmonics (int order, float azimuth, float elevation, float* out);
+    // the AmbiX bus of the last block (tests)
+    const float* ambiChannel (int acn) const { return acn < (int) ambi.size() ? ambi[(size_t) acn].data() : nullptr; }
     bool hasModel() const { return model != nullptr; }
     float cpuLoad() const { return load.load(); }
     // diagnostics (read from the message thread)
@@ -112,6 +123,8 @@ private:
         float airZ = 0.0f, prevAirA = -1.0f;   // air absorption one-pole
         std::vector<float> pdl;                 // propagation (Doppler) delay line
         float prevDop = 0.0f;
+        float prevSH[64] {};
+        bool shFresh = true;
     };
 
     void pullSource (int slot, float* dst, int n);
@@ -146,6 +159,17 @@ private:
     int64_t widx = 0;
     float limGain = 1.0f;
     std::atomic<float> load { 0 };
+
+    // Ambisonics bus + binaural monitor decode (virtual loudspeakers on a sphere)
+    std::vector<std::vector<float>> ambi;
+    std::vector<const float*> ambiPtrs;
+    int lastEncOrder = -1, decOrder = -1, lastMonitorMode = -1;
+    std::vector<VSrc> ambiV;
+    std::vector<std::vector<float>> ambiDl;
+    std::vector<int> ambiSilent;
+    float dec[kAmbiVirtual][(kAmbiMonitorOrder + 1) * (kAmbiMonitorOrder + 1)] {};
+    float virtDir[kAmbiVirtual][3] {};   // layout axes: x right, y front, z up
+    void buildDecoder (int order);
 
     std::vector<float> fdn[4];
     int fdnLen[4] {}, fdnPos[4] {};

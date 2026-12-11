@@ -84,7 +84,9 @@ private:
     MapView map;
     QrView qr;
     juce::ComboBox roleBox, modeBox, seatBox, monitorBox;
-    juce::Label monitorLabel { {}, "MONITOR" };
+    juce::Label monitorLabel { {}, "MONITOR" }, ambiLabel;
+    juce::ComboBox ambiBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> ambiAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> roleAtt, modeAtt, monitorAtt;
     struct LabeledSlider
     {

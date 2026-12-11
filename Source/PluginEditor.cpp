@@ -427,10 +427,16 @@ ARSEditor::ARSEditor (ARSProcessor& p) : AudioProcessorEditor (p), proc (p), map
     modeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "mode", modeBox);
     addAndMakeVisible (modeBox);
 
-    monitorBox.addItemList ({ "SPEAKERS", "DIRECT" }, 1);
+    monitorBox.addItemList ({ "SPEAKERS", "DIRECT", "AMBISONICS" }, 1);
     monitorAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "monitor", monitorBox);
-    monitorBox.setTooltip ("Headphones: hear the speaker array as it would sound in the venue, or the sources rendered directly");
+    monitorBox.setTooltip ("Headphones: the speaker array as it would sound in the venue, the sources directly, or the Ambisonics version decoded binaurally");
     addAndMakeVisible (monitorBox);
+    ambiBox.addItemList ({ "OFF", "1ST ORDER - 4 CH", "2ND ORDER - 9 CH", "3RD ORDER - 16 CH", "4TH ORDER - 25 CH", "5TH ORDER - 36 CH", "6TH ORDER - 49 CH", "7TH ORDER - 64 CH" }, 1);
+    ambiAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "ambiorder", ambiBox);
+    ambiBox.setTooltip ("Also render an AmbiX (ACN / SN3D) version: recorded next to the speaker feeds, and heard with Monitor = Ambisonics");
+    addAndMakeVisible (ambiBox);
+    ambiLabel.setText ("AMBISONICS", juce::dontSendNotification);
+    addAndMakeVisible (ambiLabel);
     addAndMakeVisible (monitorLabel);
 
     seatBox.setTextWhenNothingSelected ("JUMP TO SEAT");
@@ -450,14 +456,8 @@ ARSEditor::ARSEditor (ARSProcessor& p) : AudioProcessorEditor (p), proc (p), map
     recBtn.getProperties().set ("accent", true);
     recBtn.onClick = [this]
     {
-        if (proc.recorder.isRecording()) { proc.recorder.stop(); return; }
-        auto lay = proc.getLayout();
-        const int n = (int) lay->speakers.size();
-        const bool split = proc.apvts.getRawParameterValue ("recsplit")->load() > 0.5f;
-        const auto stamp = juce::Time::getCurrentTime().formatted ("%Y%m%d_%H%M%S");
-        auto target = split ? proc.renderDir().getChildFile ("take_" + stamp)
-                            : proc.renderDir().getChildFile ("speakers" + juce::String (n) + "_" + stamp + ".wav");
-        if (! proc.recorder.start (target, proc.getSampleRate() > 0 ? proc.getSampleRate() : 48000.0, n, split))
+        if (proc.recorder.isRecording()) { proc.stopRecording(); return; }
+        if (! proc.startRecording())
             info.setText ("COULD NOT START RECORDING", juce::dontSendNotification);
     };
     layoutBtn.onClick = [this]
@@ -557,8 +557,8 @@ ARSEditor::ARSEditor (ARSProcessor& p) : AudioProcessorEditor (p), proc (p), map
     addAndMakeVisible (info);
 
     setResizable (true, true);
-    setResizeLimits (900, 820, 2000, 1400);
-    setSize (1120, 920);
+    setResizeLimits (900, 850, 2000, 1400);
+    setSize (1120, 952);
     updateVisibility();
     startTimerHz (30);
 }
@@ -579,7 +579,7 @@ void ARSEditor::updateVisibility()
         s.slider->setVisible (vis);
     }
     for (juce::Component* c : { (juce::Component*) &modeBox, (juce::Component*) &seatBox, (juce::Component*) &seatLabel,
-                                (juce::Component*) &monitorBox, (juce::Component*) &monitorLabel, (juce::Component*) &recBtn,
+                                (juce::Component*) &monitorBox, (juce::Component*) &monitorLabel, (juce::Component*) &ambiBox, (juce::Component*) &ambiLabel, (juce::Component*) &recBtn,
                                 (juce::Component*) &layoutBtn, (juce::Component*) &hrtfBtn, (juce::Component*) &revealBtn,
                                 (juce::Component*) &hpEqBtn, (juce::Component*) &recentreBtn, (juce::Component*) &dfeTgl,
                                 (juce::Component*) &hpEqTgl, (juce::Component*) &trackTgl, (juce::Component*) &splitTgl, (juce::Component*) &autoUpdTgl, (juce::Component*) &qr })
@@ -660,7 +660,11 @@ void ARSEditor::timerCallback()
           << "DSP " << dsp << dot << (Registry::get().mixLinkActive() ? "LIVE MIXER LINK ON" : "LIVE MIXER LINK OFF");
         if (proc.recorder.isRecording())
             s << "\nREC " << juce::String (proc.recorder.seconds(), 1) << " S  " << proc.recorder.file().getFileName().toUpperCase();
-        recBtn.setButtonText (proc.recorder.isRecording() ? "Stop rec" : "Rec 16ch");
+        {
+            const int order = (int) proc.apvts.getRawParameterValue ("ambiorder")->load();
+            const auto what = "Rec " + juce::String ((int) proc.getLayout()->speakers.size()) + "ch" + (order > 0 ? " + HOA" + juce::String (order) : juce::String());
+            recBtn.setButtonText (proc.recorder.isRecording() ? "Stop rec" : what);
+        }
         recBtn.setToggleState (proc.recorder.isRecording(), juce::dontSendNotification);
 
         const auto url = proc.phoneUrl();
@@ -814,6 +818,9 @@ void ARSEditor::resized()
             auto row = side.removeFromTop (kRow);
             monitorLabel.setBounds (row.removeFromLeft (98));
             monitorBox.setBounds (row.reduced (6, 2));
+            auto row2 = side.removeFromTop (kRow);
+            ambiLabel.setBounds (row2.removeFromLeft (98));
+            ambiBox.setBounds (row2.reduced (6, 2));
         }
         sliderRows ({ "level", "dry" });
 

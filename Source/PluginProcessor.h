@@ -87,7 +87,9 @@ public:
     bool scriptRunning() const { return motion.isReady() && apvts.getRawParameterValue ("script")->load() > 0.5f; }
     juce::String statusText() const;
     std::shared_ptr<const Layout> getLayout() const { return layout; }
-    Recorder recorder;
+    Recorder recorder, ambiRecorder;   // speaker feeds; AmbiX bus (when Ambisonics is on)
+    bool startRecording();
+    void stopRecording();
     juce::File renderDir() const;
     bool waitForModel (int ms);   // for offline tests
 

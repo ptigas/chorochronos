@@ -87,7 +87,10 @@ APVTS::ParameterLayout ARSProcessor::createParams()
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "level", 1 }, "Wet (spatial) Level", NormalisableRange<float> (-24.f, 12.f, 0.1f), 0.f, dB));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "dry", 1 }, "Dry (normal tracks)", NormalisableRange<float> (-60.f, 6.f, 0.1f, 2.0f), 0.f, dB));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "mode", 1 }, "Output", modeNames(), 0));
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "monitor", 1 }, "Monitor", StringArray { "Speakers", "Direct" }, 0));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "monitor", 1 }, "Monitor", StringArray { "Speakers", "Direct", "Ambisonics" }, 0));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "ambiorder", 1 }, "Ambisonics Order",
+                                                   StringArray { "Off", "1st (4 ch)", "2nd (9 ch)", "3rd (16 ch)", "4th (25 ch)", "5th (36 ch)", "6th (49 ch)", "7th (64 ch)" }, 0,
+                                                   AudioParameterChoiceAttributes{}.withAutomatable (false)));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "dfe", 1 }, "Diffuse-field EQ", true, AudioParameterBoolAttributes{}.withAutomatable (false)));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "hpeq", 1 }, "Headphone EQ", true));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "track", 1 }, "Head Tracking", true, AudioParameterBoolAttributes{}.withAutomatable (false)));
@@ -123,6 +126,7 @@ ARSProcessor::~ARSProcessor()
     osc.disconnect();
     pool.removeAllJobs (true, 20000);
     recorder.stop();
+    ambiRecorder.stop();
     if (slot.load() >= 0) Registry::get().release (slot.exchange (-1));
     Registry::get().releaseRoom (this);
 }
@@ -545,8 +549,11 @@ void ARSProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     p.speakerDirectivity = apvts.getRawParameterValue ("spkdir")->load();
     p.headphoneEq = apvts.getRawParameterValue ("hpeq")->load() > 0.5f;
     p.mode = (int) apvts.getRawParameterValue ("mode")->load();
-    p.direct = apvts.getRawParameterValue ("monitor")->load() > 0.5f;
-    reg.direct.store (p.direct);
+    const int monitor = (int) apvts.getRawParameterValue ("monitor")->load();
+    p.direct = monitor == 1;
+    p.ambiMonitor = monitor == 2;
+    p.ambiOrder = (int) apvts.getRawParameterValue ("ambiorder")->load();
+    reg.direct.store (p.direct || p.ambiMonitor);   // maps: draw source -> listener lines
     reg.lx.store (p.lx); reg.ly.store (p.ly); reg.lyaw.store (p.yawDeg); reg.lfocus.store (p.focus);
 
     // dry: whatever reaches the Master that is not an ARS source (normal tracks, returns)
@@ -561,7 +568,7 @@ void ARSProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     float* L = buffer.getWritePointer (0);
     float* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : mono.data();
     for (int off = 0; off < n; off += blockSize)
-        engine.process (L + off, R + off, juce::jmin (blockSize, n - off), p, &recorder);
+        engine.process (L + off, R + off, juce::jmin (blockSize, n - off), p, &recorder, &ambiRecorder);
     if (addDry)
     {
         const float dg = juce::Decibels::decibelsToGain (dryDb);
@@ -729,8 +736,35 @@ juce::String ARSProcessor::statusText() const
     return s;
 }
 
+bool ARSProcessor::startRecording()
+{
+    const double fs = getSampleRate() > 0 ? getSampleRate() : 48000.0;
+    const int n = (int) layout->speakers.size();
+    const bool split = apvts.getRawParameterValue ("recsplit")->load() > 0.5f;
+    const int order = (int) apvts.getRawParameterValue ("ambiorder")->load();
+    const auto stamp = juce::Time::getCurrentTime().formatted ("%Y%m%d_%H%M%S");
+    const auto dir = renderDir();
+    const auto target = split ? dir.getChildFile ("take_" + stamp) : dir.getChildFile ("speakers" + juce::String (n) + "_" + stamp + ".wav");
+    if (! recorder.start (target, fs, n, split)) return false;
+    if (order > 0)
+    {
+        // AmbiX: one interleaved WAV (ACN channel order, SN3D), next to the speaker feeds
+        const auto name = "ambix_o" + juce::String (order) + "_" + stamp + ".wav";
+        const auto f = split ? target.getChildFile (name) : dir.getChildFile (name);
+        if (! ambiRecorder.start (f, fs, (order + 1) * (order + 1), false)) { recorder.stop(); return false; }
+    }
+    return true;
+}
+
+void ARSProcessor::stopRecording()
+{
+    recorder.stop();
+    ambiRecorder.stop();
+}
+
 juce::File ARSProcessor::renderDir() const
 {
+    if (auto* d = std::getenv ("CHORO_RENDERS_DIR")) return juce::File (d);   // tests
     return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Chorochronos Renders");
 }
 

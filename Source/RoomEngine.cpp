@@ -62,6 +62,7 @@ bool Recorder::start (const juce::File& target, double sampleRate, int numChanne
     }
     fs = sampleRate;
     samples.store (0);
+    numCh.store (numChannels);
     currentFile = target;
     recording.store (true);
     return true;
@@ -148,6 +149,20 @@ void RoomEngine::prepare (double sampleRate, int block, std::shared_ptr<const La
             v.taps = k == 0 ? HrtfModel::kTaps : HrtfModel::kShortTaps;
             for (auto& h : v.hist) h.assign ((size_t) (v.taps - 1 + maxBlock), 0.0f);
         }
+    ambi.assign ((size_t) kMaxAmbiCh, std::vector<float> ((size_t) maxBlock, 0.0f));
+    ambiPtrs.resize ((size_t) kMaxAmbiCh);
+    for (int c = 0; c < kMaxAmbiCh; ++c) ambiPtrs[(size_t) c] = ambi[(size_t) c].data();
+    ambiDl.assign ((size_t) kAmbiVirtual, std::vector<float> ((size_t) dlen, 0.0f));
+    ambiSilent.assign ((size_t) kAmbiVirtual, 1 << 20);
+    ambiV.clear();
+    ambiV.resize ((size_t) kAmbiVirtual);
+    for (auto& v : ambiV)
+    {
+        v.kind = 0;
+        v.taps = HrtfModel::kTaps;
+        for (auto& h : v.hist) h.assign ((size_t) (v.taps - 1 + maxBlock), 0.0f);
+    }
+    lastEncOrder = -1; decOrder = -1; lastMonitorMode = -1;
     feed.assign ((size_t) N, std::vector<float> ((size_t) maxBlock, 0.0f));
     feedPtrs.resize ((size_t) N);
     for (int i = 0; i < N; ++i) feedPtrs[(size_t) i] = feed[(size_t) i].data();
@@ -227,6 +242,65 @@ void RoomEngine::dbap (const SourceSlot& s, std::vector<float>& g, const RoomPar
     const float dgain = p.distLaw > 0.001f ? juce::Decibels::decibelsToGain (distanceGainDb (dist, p.distLaw, p.distRef, p.distCurve), -90.0f) : 1.0f;
     const float nrm = gain * dgain / std::sqrt (juce::jmax (tot, 1e-12f));
     for (auto& v : g) v *= nrm;
+}
+
+void RoomEngine::sphericalHarmonics (int order, float azimuth, float elevation, float* out)
+{
+    order = juce::jlimit (0, kMaxAmbiOrder, order);
+    const double x = std::sin ((double) elevation), c = std::cos ((double) elevation);
+    double P[kMaxAmbiOrder + 1][kMaxAmbiOrder + 1] {};   // associated Legendre P_n^m(sin el), no Condon-Shortley phase
+    P[0][0] = 1.0;
+    for (int m = 1; m <= order; ++m) P[m][m] = (2 * m - 1) * c * P[m - 1][m - 1];
+    for (int m = 0; m < order; ++m) P[m + 1][m] = (2 * m + 1) * x * P[m][m];
+    for (int m = 0; m <= order; ++m)
+        for (int n = m + 2; n <= order; ++n)
+            P[n][m] = ((2 * n - 1) * x * P[n - 1][m] - (n + m - 1) * P[n - 2][m]) / (double) (n - m);
+    double fact[2 * kMaxAmbiOrder + 2];
+    fact[0] = 1.0;
+    for (int i = 1; i < 2 * kMaxAmbiOrder + 2; ++i) fact[i] = fact[i - 1] * i;
+    for (int n = 0; n <= order; ++n)
+        for (int m = -n; m <= n; ++m)
+        {
+            const int a = std::abs (m);
+            const double norm = std::sqrt ((m == 0 ? 1.0 : 2.0) * fact[n - a] / fact[n + a]);   // SN3D
+            const double trig = m >= 0 ? std::cos (a * (double) azimuth) : std::sin (a * (double) azimuth);
+            out[n * n + n + m] = (float) (norm * P[n][a] * trig);
+        }
+}
+
+void RoomEngine::buildDecoder (int order)
+{
+    // sampling decoder on a Fibonacci sphere with max-rE weights: for a plane wave the virtual
+    // loudspeaker gains form a beam towards the source
+    const int nch = (order + 1) * (order + 1);
+    double gN[kAmbiMonitorOrder + 1];
+    {
+        const double ct = std::cos (juce::degreesToRadians (137.9) / (order + 1.51));
+        double p0 = 1.0, p1 = ct;
+        gN[0] = 1.0;
+        if (order >= 1) gN[1] = ct;
+        for (int n = 2; n <= order; ++n) { const double p2 = ((2 * n - 1) * ct * p1 - (n - 1) * p0) / n; gN[n] = p2; p0 = p1; p1 = p2; }
+    }
+    const double golden = juce::MathConstants<double>::pi * (3.0 - std::sqrt (5.0));
+    float sh[kMaxAmbiCh];
+    for (int k = 0; k < kAmbiVirtual; ++k)
+    {
+        const double zz = 1.0 - 2.0 * (k + 0.5) / kAmbiVirtual, r = std::sqrt (1.0 - zz * zz), ph = golden * k;
+        const double ax = r * std::cos (ph), ay = r * std::sin (ph);   // AmbiX axes: x front, y left, z up
+        virtDir[k][0] = (float) -ay; virtDir[k][1] = (float) ax; virtDir[k][2] = (float) zz;
+        sphericalHarmonics (order, (float) std::atan2 (ay, ax), (float) std::asin (zz), sh);
+        for (int a = 0; a < (kAmbiMonitorOrder + 1) * (kAmbiMonitorOrder + 1); ++a) dec[k][a] = 0.0f;
+        for (int n = 0; n <= order; ++n)
+            for (int m = -n; m <= n; ++m)
+                dec[k][n * n + n + m] = (float) ((2 * n + 1) * gN[n] * sh[n * n + n + m] / kAmbiVirtual);
+    }
+    // keep the power of a single source equal to what one speaker would give
+    double e = 0;
+    sphericalHarmonics (order, 0.3f, 0.2f, sh);
+    for (int k = 0; k < kAmbiVirtual; ++k) { double s = 0; for (int a = 0; a < nch; ++a) s += dec[k][a] * sh[a]; e += s * s; }
+    const float norm = e > 1e-12 ? (float) (1.0 / std::sqrt (e)) : 1.0f;
+    for (int k = 0; k < kAmbiVirtual; ++k) for (int a = 0; a < nch; ++a) dec[k][a] *= norm;
+    decOrder = order;
 }
 
 void RoomEngine::speakerOffAxis (float c, float amount, float& gain, float& cut)
@@ -374,7 +448,7 @@ void RoomEngine::resetState()
     statResets.fetch_add (1);
 }
 
-void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, Recorder* rec)
+void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, Recorder* rec, Recorder* ambiRec)
 {
     const auto t0 = juce::Time::getHighResolutionTicks();
     auto& reg = Registry::get();
@@ -390,6 +464,12 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
     if (auto pe = std::atomic_load (&pendingEq); pe != hpEq) { hpEq = pe; if (hpEq) hpEq->prepare (fs); }
 
     for (auto& f : feed) std::fill (f.begin(), f.begin() + n, 0.0f);
+
+    // Ambisonics bus: the chosen order, or 3rd order just for the binaural monitor
+    const int encOrder = juce::jlimit (0, kMaxAmbiOrder, p.ambiOrder > 0 ? p.ambiOrder : (p.ambiMonitor && p.mode == 0 ? 3 : 0));
+    const int nAmbi = (encOrder + 1) * (encOrder + 1);
+    if (encOrder != lastEncOrder) { for (auto& s : src) s.shFresh = true; lastEncOrder = encOrder; }
+    if (encOrder > 0) for (int c = 0; c < nAmbi; ++c) std::fill (ambi[(size_t) c].begin(), ambi[(size_t) c].begin() + n, 0.0f);
 
     // 1. sources -> speaker feeds (DBAP, gains ramped across the block)
     int nSources = 0;
@@ -449,6 +529,32 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
         s.level.store (std::sqrt (e / (float) n));
         dbap (s, gains, p);
         auto& st = src[sIdx];
+        if (encOrder > 0)
+        {
+            // direction and distance from the centre of the audience at ear height, AmbiX axes
+            const float bx = s.y.load(), by = -s.x.load(), bz = s.z.load() - layout->earZ;
+            const float h = std::sqrt (bx * bx + by * by), d = std::sqrt (h * h + bz * bz);
+            float sh[kMaxAmbiCh];
+            sphericalHarmonics (encOrder, std::atan2 (by, bx), std::atan2 (bz, juce::jmax (h, 1e-6f)), sh);
+            const float g = sourceGain (s, p);
+            const float width = std::atan2 (s.spread.load(), juce::jmax (d, 0.3f));   // Spread blurs the higher orders
+            for (int nn = 0; nn <= encOrder; ++nn)
+            {
+                const float w = g * std::exp (-0.5f * (nn * width) * (nn * width));
+                for (int m = -nn; m <= nn; ++m)
+                {
+                    const int a = nn * nn + nn + m;
+                    const float g1 = w * sh[a], g0 = st.shFresh ? g1 : st.prevSH[a], dg = (g1 - g0) / (float) n;
+                    if (std::abs (g0) > 1e-7f || std::abs (g1) > 1e-7f)
+                    {
+                        float* out = ambi[(size_t) a].data();
+                        for (int t = 0; t < n; ++t) out[t] += tmp[(size_t) t] * (g0 + dg * (float) (t + 1));
+                    }
+                    st.prevSH[a] = g1;
+                }
+            }
+            st.shFresh = false;
+        }
         if (p.direct && p.mode == 0)
         {
             const float g = sourceGain (s, p);
@@ -475,6 +581,7 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
         statFeedRms.store ((float) std::sqrt (e / (double) juce::jmax (1, n * N)));
     }
     if (rec != nullptr) rec->write (feedPtrs.data(), n);
+    if (ambiRec != nullptr && encOrder > 0 && ambiRec->isRecording() && ambiRec->channels() == nAmbi) ambiRec->write (ambiPtrs.data(), n);
     for (int i = 0; i < N && i < 64; ++i)
     {
         float e = 0;
@@ -502,13 +609,16 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
     if (model == nullptr) { widx += n; return; }   // HRTF still being prepared
 
     // 2b. write speaker signals into their delay lines
-    if (p.direct != lastDirect)   // switching monitor mode: restart the renderers' ramps
+    const int monitorMode = p.ambiMonitor ? 2 : p.direct ? 1 : 0;
+    if (monitorMode != lastMonitorMode)   // switching monitor mode: restart the renderers' ramps
     {
         for (auto& v : vsrc) v.prevDL = -1;
         for (auto& v : srcV) v.prevDL = -1;
+        for (auto& v : ambiV) { v.prevDL = -1; v.tri = { { -1, -1, -1 }, { 0, 0, 0 } }; }
         lastDirect = p.direct;
+        lastMonitorMode = monitorMode;
     }
-    for (int i = 0; i < (p.direct ? 0 : N); ++i)
+    for (int i = 0; i < (monitorMode != 0 ? 0 : N); ++i)
     {
         auto& k = spk[(size_t) i];
         const float* f = feed[(size_t) i].data();
@@ -536,7 +646,36 @@ void RoomEngine::process (float* outL, float* outR, int n, const RoomParams& p, 
     for (int t = 0; t < n; ++t) fade[(size_t) t] = (float) (t + 1) / (float) n;
 
     const int quietLimit = (int) ((double) (dMask + 1) / n) + 2;
-    if (! p.direct)
+    if (monitorMode == 2)
+    {
+        // binaural Ambisonics: decode to virtual loudspeakers around the listener, render each through the HRTF
+        const int M = juce::jmin (encOrder, kAmbiMonitorOrder), nm = (M + 1) * (M + 1);
+        if (M != decOrder) buildDecoder (M);
+        constexpr float R = 2.0f;   // virtual loudspeaker distance (m)
+        // level: as if the virtual loudspeakers stood as far away as the real ones do on average
+        float meanD = 0;
+        for (const auto& k : layout->speakers) meanD += std::sqrt (k.x * k.x + k.y * k.y + (k.z - layout->earZ) * (k.z - layout->earZ));
+        meanD = juce::jmax (1.0f, meanD / (float) juce::jmax<size_t> (1, layout->speakers.size()));
+        const float makeup = R / meanD;
+        for (int k = 0; k < kAmbiVirtual; ++k)
+        {
+            auto& dl = ambiDl[(size_t) k];
+            float e = 0;
+            for (int t = 0; t < n; ++t)
+            {
+                float v = 0;
+                for (int a = 0; a < nm; ++a) v += dec[k][a] * ambi[(size_t) a][(size_t) t];
+                v *= makeup;
+                dl[(size_t) ((widx + t) & dMask)] = v;
+                e += v * v;
+            }
+            ambiSilent[(size_t) k] = e > 1e-14f ? 0 : ambiSilent[(size_t) k] + 1;
+            if (ambiSilent[(size_t) k] > quietLimit) { ambiV[(size_t) k].prevDL = -1; continue; }
+            renderVSrc (ambiV[(size_t) k], p.lx + R * virtDir[k][0], p.ly + R * virtDir[k][1], layout->earZ + R * virtDir[k][2],
+                        dl, R, nullptr, p, n, outL, outR, rot);
+        }
+    }
+    else if (! p.direct)
     {
         for (auto& v : vsrc)
         {
